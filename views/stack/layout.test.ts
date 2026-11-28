@@ -1,7 +1,7 @@
 import { expect, test } from "vitest"
 import type { Pr, Shared } from "./data.ts"
 import type { GithubPr } from "./github.ts"
-import { arrangeRows, isCollapsed } from "./layout.ts"
+import { arrangeRows, COPY_ICON, formatMessage, isCollapsed } from "./layout.ts"
 
 const gh = (state: GithubPr["state"]) => ({ state }) as GithubPr
 const pr = (n: number, rest: Partial<Pr> = {}) =>
@@ -37,4 +37,23 @@ test("a merged PR starts collapsed, and the user's choice wins either way", () =
   expect(isCollapsed(undefined, pr(1, { merged: true }), undefined)).toBe(true)
   expect(isCollapsed(false, open, gh("MERGED"))).toBe(false)
   expect(isCollapsed(true, open, gh("OPEN"))).toBe(true)
+})
+
+test("formatMessage puts backticked spans in code and adds a copy button for commands", () => {
+  const merged =
+    "The pull request of 'a', #5, has merged. Run `jjack sync stack.json` to abandon its changes."
+  expect(formatMessage(merged)).toBe(
+    `The pull request of 'a', #5, has merged. Run <span class="cmd"><code>jjack sync stack.json</code><button type="button" class="copy-cmd" data-copy="jjack sync stack.json" title="Copy command" aria-label="Copy command">${COPY_ICON}</button></span> to abandon its changes.`,
+  )
+  // Non-command backticks get code without a copy button; HTML in commands is escaped
+  const mixed =
+    "Has a `Pull Request:` line; run `jjack close stack.json --pr <tip>` or `jj describe`."
+  const html = formatMessage(mixed)
+  expect(html).toContain("Has a <code>Pull Request:</code> line;")
+  expect(html).toContain(
+    '<code>jjack close stack.json --pr &lt;tip&gt;</code><button type="button" class="copy-cmd" data-copy="jjack close stack.json --pr &lt;tip&gt;"',
+  )
+  expect(html).toContain(
+    '<code>jj describe</code><button type="button" class="copy-cmd" data-copy="jj describe"',
+  )
 })

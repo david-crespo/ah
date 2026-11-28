@@ -44,7 +44,7 @@ import type { Status, StatusEntry } from "jjack"
 import type { GithubPr, GithubPrs } from "./github.ts"
 import type { Command } from "./jjack.ts"
 import { escapeHtml } from "../escape.ts"
-import { arrangeRows, isCollapsed } from "./layout.ts"
+import { arrangeRows, CHECK_ICON, COPY_ICON, formatMessage, isCollapsed } from "./layout.ts"
 
 const threadUrl = (() => {
   const script = document.querySelector<HTMLScriptElement>("script[data-ah-thread]")
@@ -229,15 +229,18 @@ function runResult(key: string): string {
   if (!result || typeof result === "string") return ""
   return `<div class="push-log">
       <button type="button" class="dismiss" data-dismiss="${escapeHtml(key)}" title="Dismiss" aria-label="Dismiss">×</button>
-      <pre class="push-result ${result.ok ? "ok" : "bad"}">${escapeHtml(result.text)}</pre>
+      <pre class="push-result ${result.ok ? "ok" : "bad"}">${formatMessage(result.text)}</pre>
     </div>`
 }
+
+const problemBlock = (p: Status["problems"][number]) =>
+  `<pre class="problem">${formatMessage(p.message)}</pre>`
 
 /** jjack's problems with `tip`, or with the whole file for null */
 const problems = (tip: string | null) =>
   (status?.problems ?? [])
     .filter((p) => p.tip === tip)
-    .map((p) => `<pre class="problem">${escapeHtml(p.message)}</pre>`)
+    .map(problemBlock)
     .join("")
 
 /** How a commit still to push differs from what jjack last pushed: new,
@@ -563,8 +566,8 @@ function draw(stack: Stack, error = "") {
     <h1>${escapeHtml(title)}</h1>
     ${error ? `<p class="error">${escapeHtml(error)}</p>` : ""}
     ${githubError ? `<p class="error">GitHub: ${escapeHtml(githubError)}</p>` : ""}
-    ${statusError ? `<p class="error">jjack: ${escapeHtml(statusError)}</p>` : ""}
-    ${problems(null)}${stray.map((p) => `<pre class="problem">${escapeHtml(p.message)}</pre>`).join("")}
+    ${statusError ? `<p class="error">jjack: ${formatMessage(statusError)}</p>` : ""}
+    ${problems(null)}${stray.map(problemBlock).join("")}
     <div class="notes">${stack.notes.map((n) => `<p>${prose(n)}</p>`).join("")}</div>
     ${stackBar(prs)}
     ${
@@ -760,6 +763,26 @@ main.addEventListener("click", (e) => {
   if (!key || running(key)) return
   runs.delete(key)
   redraw()
+})
+
+// A copy button beside a command in a jjack message
+main.addEventListener("click", async (e) => {
+  const button = (e.target as Element).closest<HTMLButtonElement>("button[data-copy]")
+  const text = button?.dataset.copy
+  if (!text) return
+  try {
+    await navigator.clipboard.writeText(text)
+    button.classList.add("copied")
+    button.innerHTML = CHECK_ICON
+    button.title = "Copied"
+    setTimeout(() => {
+      button.classList.remove("copied")
+      button.innerHTML = COPY_ICON
+      button.title = "Copy command"
+    }, 1500)
+  } catch {
+    button.title = "Couldn't copy"
+  }
 })
 
 // Named for the shape of Stack, so a tab never draws one from an older ah

@@ -58,6 +58,49 @@ main .problem {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* Backticked code and copyable commands in jjack messages */
+main .problem code,
+main .error code,
+main .push-result code {
+  font-size: 0.95em;
+  padding: 1px 4px;
+  border-radius: 3px;
+  color: var(--fg);
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+main .copy-cmd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: -3px;
+  width: 18px;
+  height: 18px;
+  margin-left: 3px;
+  padding: 0;
+  color: var(--muted);
+  background: none;
+  border: 1px solid color-mix(in srgb, var(--muted) 35%, transparent);
+  border-radius: 4px;
+  cursor: pointer;
+}
+main .copy-cmd:hover {
+  color: var(--fg);
+  background: var(--hover);
+  border-color: var(--muted);
+}
+main .copy-cmd.copied {
+  color: var(--add);
+  border-color: color-mix(in srgb, var(--add) 45%, transparent);
+}
+main .copy-cmd svg {
+  width: 11px;
+  height: 11px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 /* Push all, under the notes and lined up with the PR blocks */
 main .stack-actions {
   display: flex;
