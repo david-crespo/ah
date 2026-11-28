@@ -2,6 +2,7 @@
 // tabs to and the titles ah gives them, and `agents`. Both read the registry
 // as the server last saved it, so they work with the server down.
 
+import { styleText } from "node:util"
 import { Command } from "@commander-js/extra-typings"
 import type { RexState } from "../model.ts"
 import { readRex } from "../platform/rex.ts"
@@ -9,7 +10,7 @@ import { readClaudeProcesses } from "../platform/session.ts"
 import { emptyRegistry, loadRegistry } from "../core/registry.ts"
 import { tabLabel } from "../core/tabtitle/setter.ts"
 import { rootFinder } from "../core/workspace.ts"
-import { isCurrent, listAgents } from "../core/agent_view.ts"
+import { isCurrent, listAgents, type AgentView } from "../core/agent_view.ts"
 import { resolve } from "../views/dashboard/workspace.ts"
 
 const tabs = new Command("tabs")
@@ -42,6 +43,31 @@ const tabs = new Command("tabs")
     console.log(JSON.stringify({ totalMs, state, titles, rex }, null, 2))
   })
 
+const HEADERS = ["SESSION", "HARNESS", "TAB", "LABEL", "PID", "SUMMARY"]
+
+/** Format agents as an aligned table, sorted by tab */
+export function formatAgentsTable(list: AgentView[], color = false): string {
+  if (!list.length) return ""
+  const rows = list
+    .toSorted((a, b) => (a.tab ?? "").localeCompare(b.tab ?? ""))
+    .map((s) => [
+      s.session.slice(0, 8),
+      s.harness,
+      s.tab ?? (s.block ? "gone" : "-"),
+      s.label,
+      s.process ? String(s.process.pid) : "-",
+      [s.busy ? "🌀" : "", s.summary ?? ""].filter(Boolean).join(" "),
+    ])
+  const widths = HEADERS.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i].length)))
+  const line = (cols: string[]) =>
+    cols
+      .map((c, i) => (i === cols.length - 1 ? c : c.padEnd(widths[i])))
+      .join("  ")
+      .trimEnd()
+  const head = color ? styleText("dim", line(HEADERS)) : line(HEADERS)
+  return [head, ...rows.map(line)].join("\n")
+}
+
 const agents = new Command("agents")
   .summary("List the agents ah knows about")
   .description(
@@ -58,13 +84,8 @@ const agents = new Command("agents")
       rex,
     ).filter((s) => all || isCurrent(s))
     if (json) return console.log(JSON.stringify(list, null, 2))
-    for (const s of list.toSorted((a, b) => (a.tab ?? "").localeCompare(b.tab ?? ""))) {
-      const where = s.tab ?? (s.block ? "gone" : "-")
-      const proc = s.process ? `pid ${s.process.pid}` : ""
-      const activity = [s.busy ? "🌀" : "", s.summary ?? ""].filter(Boolean).join(" ")
-      const session = s.session.slice(0, 8)
-      console.log([session, s.harness, where, s.label, proc, activity].join("\t"))
-    }
+    const table = formatAgentsTable(list, Boolean(process.stdout.isTTY))
+    if (table) console.log(table)
   })
 
 export const debug = new Command("debug")
