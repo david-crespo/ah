@@ -8,6 +8,7 @@ import {
   currentAgent,
   currentAddress,
   postTo,
+  readOpencodeTuis,
   scrubSessionEnv,
   addressAlive,
 } from "./session.ts"
@@ -136,6 +137,41 @@ test("an opencode post prompts the session through the service", async () => {
 test("an opencode session is gone when the service isn't running", () => {
   process.env.XDG_STATE_HOME = dir
   expect(addressAlive({ harness: "opencode", id: "ses_1" })).toEqual(false)
+})
+
+test("readOpencodeTuis reads live TUI files and drops stale ones", async () => {
+  process.env.XDG_STATE_HOME = dir
+  const tuisDir = join(dir, "ah", "opencode-tuis")
+  await mkdir(tuisDir, { recursive: true })
+  await writeFile(
+    join(tuisDir, `${process.pid}.json`),
+    JSON.stringify({
+      pid: process.pid,
+      block: "block:1",
+      session: "ses_live",
+      cwd: "/repo",
+    }),
+  )
+  // A pid that isn't running
+  const deadPid = 999_999
+  await writeFile(
+    join(tuisDir, `${deadPid}.json`),
+    JSON.stringify({ pid: deadPid, block: "block:2", session: "ses_dead", cwd: "/repo" }),
+  )
+  expect(readOpencodeTuis()).toEqual([
+    { pid: process.pid, block: "block:1", session: "ses_live", cwd: "/repo" },
+  ])
+})
+
+test("currentAgent for opencode omits REX_BLOCK so the server resolves it by session", () => {
+  process.env.OPENCODE_SESSION_ID = "ses_1"
+  process.env.REX_BLOCK = "block:stale"
+  expect(currentAgent()).toEqual({
+    harness: "opencode",
+    session: "ses_1",
+    block: null,
+    process: "opencode-ses_1",
+  })
 })
 
 test("a scrubbed env is no session's, whichever harness started it", () => {

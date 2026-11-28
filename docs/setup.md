@@ -24,13 +24,13 @@ Run `npm install` and put `ah.ts` on your `PATH` as `ah`. `ah.ts` has a `#!/usr/
 
 `ah` uses agent harness hooks to keep track of which agent is running in which Rex pane. Each hook runs `ah hook agent`, which reads the hook payload JSON from stdin.
 
-| Harness     | Command                          | Events                                                                 |
-| ----------- | -------------------------------- | ---------------------------------------------------------------------- |
-| Claude Code | `ah hook agent --harness claude` | `SessionStart`, `UserPromptSubmit`, `Stop`, `SessionEnd`               |
-| Codex       | `ah hook agent --harness codex`  | `SessionStart`, `UserPromptSubmit`, `Stop`, `SessionEnd`               |
-| OpenCode    | none                             | the server follows the event stream from OpenCode's background service |
+| Harness     | Command                          | Events                                                                                                 |
+| ----------- | -------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Claude Code | `ah hook agent --harness claude` | `SessionStart`, `UserPromptSubmit`, `Stop`, `SessionEnd`                                               |
+| Codex       | `ah hook agent --harness codex`  | `SessionStart`, `UserPromptSubmit`, `Stop`, `SessionEnd`                                               |
+| OpenCode    | TUI plugin (`opencode/tui.ts`)   | the server follows OpenCode's background service; the TUI plugin reports which session each pane shows |
 
-OpenCode needs no setup. In OpenCode 2, every TUI is a client of one background service that runs all the sessions. The server finds that service through the file OpenCode writes in `~/.local/state/opencode/`, and looks for it again whenever it stops.
+In OpenCode 2, every TUI is a client of one background service that runs all the sessions. The server finds that service through the file OpenCode writes in `~/.local/state/opencode/`, and looks for it again whenever it stops. Link `opencode/` into `~/.config/opencode/plugins/ah` (`ln -sfn <path-to-ah>/opencode ~/.config/opencode/plugins/ah`) so each open TUI reports its Rex pane and active session; without it, `ah` guesses the pane from each TUI's working directory and cannot tell visibly open sessions from background ones.
 
 For example, the `SessionStart` entry in Claude Code's settings:
 

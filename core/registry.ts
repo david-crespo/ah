@@ -83,14 +83,15 @@ export const blockOf = (a: AgentRecord): BlockId | null =>
   a.home?.kind === "block" ? a.home.block : null
 
 /** The id of the agent `ref` names: its pane, else the agent that has its
- * session (the one showing it, if the session moved panes), else its
- * process, else its session */
+ * session (the one showing it, if the session moved panes; skipping panes
+ * where it ended or is no longer shown), else its process, else its session */
 export function agentId(r: Registry, ref: AgentRef): AgentId | null {
   if (ref.block) return ref.block
   if (ref.session) {
     let found: [AgentId, AgentRecord] | null = null
     for (const [id, a] of r.agents) {
       if (a.harness !== ref.harness || a.session !== ref.session) continue
+      if (a.home?.kind === "block" && (a.ended || !a.shown)) continue
       const better =
         !found || (a.shown === found[1].shown ? a.updatedAt > found[1].updatedAt : a.shown)
       if (better) found = [id, a]

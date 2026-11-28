@@ -12,7 +12,13 @@
 // event and RexState.
 
 import { dirname } from "node:path"
-import { addressAlive, claudeSocket } from "../platform/session.ts"
+import {
+  addressAlive,
+  claudeSocket,
+  opencodePluginInstalled,
+  type OpencodeTui,
+  readOpencodeTuis,
+} from "../platform/session.ts"
 import {
   type Address,
   type AgentId,
@@ -42,6 +48,15 @@ interface Source {
   rex: () => RexState | null
   /** Called after a change to the registry, to save it */
   save: () => void
+  /** Live opencode TUIs from the TUI plugin, or null when the plugin isn't
+   * active (fall back to treating any session on the service as live) */
+  opencodeTuis?: () => OpencodeTui[] | null
+}
+
+/** Live opencode TUIs when the plugin is installed or reporting, else null */
+export function activeOpencodeTuis(): OpencodeTui[] | null {
+  const tuis = readOpencodeTuis()
+  return tuis.length > 0 || opencodePluginInstalled() ? tuis : null
 }
 
 export class Directory implements AgentDirectory {
@@ -97,7 +112,7 @@ export class Directory implements AgentDirectory {
   route(subject: Subject): Route | null {
     const agent = this.binding(subject)
     const own = agent && this.address(agent)
-    if (own && addressAlive(own)) return { address: own, via: "agent" }
+    if (own && this.#active(own)) return { address: own, via: "agent" }
     const standIn = agent && this.standIn(agent)
     if (standIn) return { address: standIn, via: "tab" }
     const workspace = this.#liveInWorkspace(dirname(subject.path))
@@ -124,7 +139,7 @@ export class Directory implements AgentDirectory {
    * its stand-in's, else that of the live agent in `dir`'s workspace */
   reach(agent: AgentId, dir: string | null = null): Address | null {
     const own = this.address(agent)
-    if (addressAlive(own)) return own
+    if (this.#active(own)) return own
     return this.standIn(agent) ?? (dir ? this.#liveInWorkspace(dir) : null) ?? own
   }
 
@@ -217,9 +232,20 @@ export class Directory implements AgentDirectory {
     return tab.blocks.map((b) => b.id).filter((id) => id !== except && this.#live(id))
   }
 
+  /** Whether `address` is live and, for opencode when the TUI plugin is
+   * active, visibly open in a TUI. Background opencode sessions still pass
+   * `addressAlive`, so `route` falls back to a bound one when no visible
+   * agent is in the tab or workspace. */
+  #active(address: Address | null): boolean {
+    if (!addressAlive(address)) return false
+    if (address?.harness !== "opencode") return true
+    const tuis = (this.#source.opencodeTuis ?? activeOpencodeTuis)()
+    return tuis === null || tuis.some((t) => t.session === address.id)
+  }
+
   /** Whether the agent still shows in its pane, and can be reached */
   #live(id: AgentId): boolean {
-    return !!this.#registry.agents.get(id)?.shown && addressAlive(this.address(id))
+    return !!this.#registry.agents.get(id)?.shown && this.#active(this.address(id))
   }
 
   /** Of agents with records, the one that last did something */

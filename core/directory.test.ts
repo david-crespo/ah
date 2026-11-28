@@ -1,24 +1,33 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { afterEach, beforeEach, expect, test } from "vitest"
+import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { type Address, fileSubject, type RexState } from "../model.ts"
+import type { OpencodeTui } from "../platform/session.ts"
 import { apply, emptyRegistry, type Registry, type RegistryEvent } from "./registry.ts"
 import { Directory } from "./directory.ts"
 
 let dir: string
 let registry: Registry
 let rex: RexState | null
+let opencodeTuis: OpencodeTui[] | null
 let directory: Directory
 let now: number
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "ah-directory-"))
   registry = emptyRegistry()
   rex = null
+  opencodeTuis = null
   now = 0
-  directory = new Directory({ registry, rex: () => rex, save: () => {} })
+  directory = new Directory({
+    registry,
+    rex: () => rex,
+    save: () => {},
+    opencodeTuis: () => opencodeTuis,
+  })
 })
 afterEach(() => {
+  vi.unstubAllEnvs()
   rmSync(dir, { recursive: true, force: true })
 })
 
@@ -185,4 +194,55 @@ test("a tool in an agent's own pane sends to that agent", () => {
   report(start("codex", "th1", "block:1"))
   report(start("codex", "th2", "block:2"))
   expect(directory.targetNear("block:1")).toBe("block:1")
+})
+
+test("routing prefers a visibly open opencode session over a bound background one", () => {
+  vi.stubEnv("XDG_STATE_HOME", dir)
+  mkdirSync(join(dir, "opencode"), { recursive: true })
+  writeFileSync(
+    join(dir, "opencode", "service.json"),
+    JSON.stringify({ url: "http://127.0.0.1:1", pid: process.pid, password: "pw" }),
+  )
+  const repo = join(dir, "repo")
+  mkdirSync(join(repo, ".jj"), { recursive: true })
+  const doc = fileSubject(join(repo, "README.md"))
+  show({ t1: ["block:open"] })
+  // A background session (no block) and a visibly open session in block:open
+  report({
+    kind: "hook",
+    event: "SessionStart",
+    harness: "opencode",
+    session: "ses_bg",
+    block: null,
+    process: null,
+    label: "repo",
+    cwd: repo,
+  })
+  report({
+    kind: "hook",
+    event: "SessionStart",
+    harness: "opencode",
+    session: "ses_open",
+    block: "block:open",
+    process: null,
+    label: "repo",
+    cwd: repo,
+  })
+  directory.bindSubject(doc, "opencode:ses_bg")
+
+  // With ses_open visibly open in a TUI, routing prefers it over ses_bg
+  opencodeTuis = [{ pid: process.pid, block: "block:open", session: "ses_open", cwd: repo }]
+  expect(directory.route(doc)).toEqual({
+    address: { harness: "opencode", id: "ses_open" },
+    via: "workspace",
+  })
+
+  // With no TUI open, a bound doc still falls back to its background session
+  opencodeTuis = []
+  expect(directory.route(doc)).toEqual({
+    address: { harness: "opencode", id: "ses_bg" },
+    via: "agent",
+  })
+  // An unbound doc does not silently route to a background session
+  expect(directory.route(fileSubject(join(repo, "OTHER.md")))).toEqual(null)
 })

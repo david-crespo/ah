@@ -16,12 +16,19 @@
 //   background service that every TUI is a client of; posting to the
 //   service's /api/session/<id>/prompt steers a busy session mid-turn.
 
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync, rmSync } from "node:fs"
 import { createConnection } from "node:net"
+import { homedir } from "node:os"
 import { basename, join } from "node:path"
 import { type Address, type AgentRef, HARNESSES } from "../model.ts"
 import { isOneOf, isRecord, str } from "./guards.ts"
-import { claudeConfigDirs, claudeSessionsDir, readdirOrEmpty, stateHome } from "./paths.ts"
+import {
+  ahStateDir,
+  claudeConfigDirs,
+  claudeSessionsDir,
+  readdirOrEmpty,
+  stateHome,
+} from "./paths.ts"
 import { ancestors, command, processTable, run } from "./proc.ts"
 
 /** The harnesses ah can post into; the registry's `Harness` also has pi */
@@ -147,7 +154,10 @@ export function currentAgent(session = currentAddress()): AgentRef | null {
       return {
         harness: "opencode",
         session: session.id,
-        block,
+        // opencode's shell commands run under its shared service, whose
+        // REX_BLOCK can belong to another pane; the server resolves the
+        // session to its TUI's block from the registry
+        block: null,
         process: `opencode-${session.id}`,
       }
   }
@@ -324,6 +334,53 @@ async function postToClaude(
 function opencodeRunning(): boolean {
   const service = opencodeService()
   return service !== null && processRunning(service.pid)
+}
+
+/** An open opencode TUI, from the file `opencode/tui.ts` keeps while it runs */
+export interface OpencodeTui {
+  pid: number
+  block: string | null
+  session: string | null
+  cwd: string | null
+}
+
+/** Whether ah's opencode TUI plugin is installed in ~/.config/opencode/plugins/ah */
+export function opencodePluginInstalled(): boolean {
+  return existsSync(join(homedir(), ".config", "opencode", "plugins", "ah", "tui.ts"))
+}
+
+/** Live opencode TUIs reported by the TUI plugin. Stale files whose process
+ * exited without cleaning up are removed. */
+export function readOpencodeTuis(): OpencodeTui[] {
+  const dir = ahStateDir("opencode-tuis")
+  return readdirOrEmpty(dir).flatMap((name): OpencodeTui[] => {
+    const match = name.match(/^(\d+)\.json$/)
+    if (!match) return []
+    const pid = Number(match[1])
+    const file = join(dir, name)
+    if (!processRunning(pid)) {
+      try {
+        rmSync(file, { force: true })
+      } catch {
+        // already gone
+      }
+      return []
+    }
+    try {
+      const raw: unknown = JSON.parse(readFileSync(file, "utf8"))
+      if (!isRecord(raw)) return []
+      return [
+        {
+          pid,
+          block: str(raw.block),
+          session: str(raw.session),
+          cwd: str(raw.cwd),
+        },
+      ]
+    } catch {
+      return []
+    }
+  })
 }
 
 type OpencodeService = { url: string; pid: number; password: string }

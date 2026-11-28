@@ -23,10 +23,12 @@ import { isOneOf, isRecord, isString, str } from "../platform/guards.ts"
 import { rotateLog } from "../platform/paths.ts"
 import {
   claudeSocket,
+  type OpencodeTui,
   parseAddress,
   parseAgentRef,
   postTo,
   readClaudeProcesses,
+  readOpencodeTuis,
 } from "../platform/session.ts"
 import {
   type Address,
@@ -40,13 +42,14 @@ import {
   type RexState,
   type WorkspaceRoot,
 } from "../model.ts"
-import { Directory, RELAYED } from "./directory.ts"
+import { activeOpencodeTuis, Directory, RELAYED } from "./directory.ts"
 import { Notices, type Showing, startContext } from "./notices.ts"
 import { Trackers } from "./trackers.ts"
 import { doctorNotice, type Outdated, Upgrades } from "./upgrades.ts"
 import { focusedBlock, pickBlock, readTuis } from "./tuis.ts"
 import { rootFinder } from "./workspace.ts"
 import {
+  abbreviatePath,
   agentId,
   apply,
   applySummary,
@@ -171,6 +174,19 @@ export class Core {
     const { bindings, held } = core.registry
     for (const path of bindings.keys()) if (!existsSync(path)) bindings.delete(path)
     for (const path of held) if (!existsSync(path)) held.delete(path)
+    // OpenCode TUIs that opened or switched sessions while the server was down
+    for (const tui of readOpencodeTuis()) {
+      if (!tui.session) continue
+      const existing = tui.block ? core.registry.agents.get(tui.block) : undefined
+      if (
+        existing?.harness === "opencode" &&
+        existing.session === tui.session &&
+        existing.shown &&
+        !existing.ended
+      )
+        continue
+      core.#onOpencodeTui({ ...tui, title: null, closed: false })
+    }
     // A stop exits on SIGTERM, which would drop a change from the last 200ms
     process.on("exit", () => {
       if (core.#saveTimer) core.#save()
@@ -304,10 +320,26 @@ export class Core {
 
   /** A Codex or opencode event without a block (it came from their
    * shared server) gets the one its TUI is in, and that block's shell
-   * label */
+   * label. When ah's opencode TUI plugin is active, opencode events use the
+   * plugin's exact pane mapping instead of guessing by cwd, so background
+   * sessions can't claim a visible pane. */
   #locate(event: RegistryEvent): RegistryEvent {
     if (event.kind !== "hook" || event.block) return event
     if (event.harness !== "codex" && event.harness !== "opencode") return event
+    if (event.harness === "opencode") {
+      const tuis = activeOpencodeTuis()
+      if (tuis !== null) {
+        const live = liveBlocks(this.#rex)
+        const focused = focusedBlock(this.#rex)
+        const matching = tuis.filter(
+          (t): t is OpencodeTui & { block: string } =>
+            t.session === event.session && !!t.block && (!live || live.has(t.block)),
+        )
+        const block =
+          matching.find((t) => t.block === focused)?.block ?? matching[0]?.block ?? null
+        return block ? { ...event, block } : event
+      }
+    }
     const known = agentId(this.registry, { ...event, block: null, process: null })
     const record = known ? this.registry.agents.get(known) : undefined
     const block = pickBlock(
@@ -319,6 +351,54 @@ export class Core {
     )
     if (!block) return event
     return { ...event, block }
+  }
+
+  /** State reported by ah's opencode TUI plugin (`opencode/tui.ts`) */
+  #onOpencodeTui(update: {
+    block: BlockId | null
+    session: string | null
+    cwd: string | null
+    title: string | null
+    closed: boolean
+  }) {
+    const { block, session, cwd, title, closed } = update
+    if (session) {
+      this.receive({
+        kind: "hook",
+        event: "SessionStart",
+        harness: "opencode",
+        session,
+        block,
+        process: block ? null : `opencode-${session}`,
+        label: cwd ? abbreviatePath(cwd) : "",
+        cwd,
+      })
+      if (title) this.retitle(session, title)
+      return
+    }
+    const record = block ? this.registry.agents.get(block) : undefined
+    if (block && record?.harness === "opencode") {
+      if (closed) {
+        this.receive({
+          kind: "hook",
+          event: "SessionEnd",
+          harness: "opencode",
+          session: record.session,
+          block,
+          process: null,
+          label: record.label,
+          cwd: record.cwd,
+        })
+        return
+      }
+      if (record.shown) {
+        record.shown = false
+        this.#changed([block])
+        return
+      }
+    }
+    // Visibility changed (e.g. a TUI outside Rex closed), so refresh open threads
+    this.#changed([])
   }
 
   #apply(event: RegistryEvent, address: Address | null): string | null {
@@ -412,6 +492,19 @@ export class Core {
       const address = isRecord(body) ? parseAddress(body.address) : null
       const agent = this.receive(event, address)
       return Response.json({ context: agent && (await this.#context(agent, event)) })
+    }
+    if (rest === "opencode-tui" && req.method === "POST") {
+      const body: unknown = await req.json().catch(() => null)
+      if (!isRecord(body) || typeof body.pid !== "number")
+        return new Response("bad opencode-tui", { status: 400 })
+      this.#onOpencodeTui({
+        block: str(body.block),
+        session: str(body.session),
+        cwd: str(body.cwd),
+        title: str(body.title),
+        closed: body.closed === true,
+      })
+      return Response.json({ ok: true })
     }
     if (rest === "current-tracker" && req.method === "POST") {
       // { agent, path }: add it and make it current, or with `current: false`

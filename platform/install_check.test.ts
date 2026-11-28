@@ -97,3 +97,28 @@ test("each event the hook has to run on, for Claude Code", () => {
     }),
   ])
 })
+
+test("opencode with ah's skills needs the TUI plugin", () => {
+  const opencode = join(dir, "opencode")
+  const pluginSrc = join(dir, "ah", "opencode")
+  mkdirSync(pluginSrc, { recursive: true })
+  writeFileSync(join(pluginSrc, "tui.ts"), "export default {}\n")
+  for (const name of ["ah-page", "ah-doc"]) skill(join(opencode, "skills", name))
+
+  // Missing
+  expect(
+    installProblems([join(opencode, "skills")], skills, [], opencode, pluginSrc),
+  ).toEqual([
+    {
+      problem: `${opencode} doesn't have ah's opencode TUI plugin`,
+      fix: `mkdir -p ${join(opencode, "plugins")} && ln -sfn ${pluginSrc} ${join(opencode, "plugins", "ah")}`,
+    },
+  ])
+
+  // Linked
+  mkdirSync(join(opencode, "plugins"), { recursive: true })
+  symlinkSync(pluginSrc, join(opencode, "plugins", "ah"))
+  expect(
+    installProblems([join(opencode, "skills")], skills, [], opencode, pluginSrc),
+  ).toEqual([])
+})

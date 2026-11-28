@@ -20,6 +20,7 @@
     "noFallthroughCasesInSwitch": true,
     "noImplicitOverride": true
   },
-  // The CodeMirror pane's packages aren't installed (codemirror_pane.ts)
-  "exclude": ["node_modules", "dist", "views/doc/codemirror_pane.ts"]
+  // The CodeMirror pane's packages aren't installed (codemirror_pane.ts), and
+  // OpenCode resolves @opencode/plugin/tui and solid-js at runtime (opencode/)
+  "exclude": ["node_modules", "dist", "views/doc/codemirror_pane.ts", "opencode"]
 }

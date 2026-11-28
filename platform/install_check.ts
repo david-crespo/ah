@@ -83,6 +83,8 @@ export function installProblems(
   dirs = harnessSkillDirs(),
   skills = assetPath("skills"),
   claudeDirs = claudeConfigDirs(),
+  opencodeDir = join(homedir(), ".config", "opencode"),
+  opencodePlugin = assetPath("opencode"),
 ): Problem[] {
   const shipped = readdirOrEmpty(skills).filter((s) =>
     existsSync(join(skills, s, "SKILL.md")),
@@ -148,6 +150,40 @@ export function installProblems(
         problem: `${settings} doesn't run \`ah hook agent\` on ${missing.join(", ")}`,
         fix: `add the hooks in ${assetPath("docs/setup.md")} (Hooks)`,
       })
+  }
+  if (withAh.has(join(opencodeDir, "skills"))) {
+    const pluginsDir = join(opencodeDir, "plugins")
+    const dest = join(pluginsDir, "ah")
+    const tui = join(dest, "tui.ts")
+    const shippedTui = join(opencodePlugin, "tui.ts")
+    const linkFix = `mkdir -p ${pluginsDir} && ln -sfn ${opencodePlugin} ${dest}`
+    if (existsSync(dest) && existsSync(tui)) {
+      if (
+        !lstatSync(dest).isSymbolicLink() &&
+        !lstatSync(tui).isSymbolicLink() &&
+        existsSync(shippedTui) &&
+        readFileSync(tui, "utf8") !== readFileSync(shippedTui, "utf8")
+      ) {
+        problems.push({
+          problem: `${tui} is a copy of ah's opencode TUI plugin that differs from the current one`,
+          fix: `rm -r ${dest} && ${linkFix}`,
+        })
+      }
+    } else {
+      const dangling = (() => {
+        try {
+          return lstatSync(dest).isSymbolicLink()
+        } catch {
+          return false
+        }
+      })()
+      problems.push({
+        problem: dangling
+          ? `${dest} links to a missing target`
+          : `${opencodeDir} doesn't have ah's opencode TUI plugin`,
+        fix: linkFix,
+      })
+    }
   }
   return problems
 }

@@ -446,3 +446,87 @@ test("outside jj, a directory's old files are the ones under it", async () => {
   expect(await paths(here)).toEqual([page, nested])
   expect(await paths(neighbor)).toEqual([other])
 })
+
+test("opencode TUI plugin reports exact panes and keeps background sessions from stealing them", async () => {
+  vi.stubEnv("XDG_STATE_HOME", dir)
+  const tuisDir = join(dir, "ah", "opencode-tuis")
+  mkdirSync(tuisDir, { recursive: true })
+  const writeTui = (session: string | null) =>
+    writeFileSync(
+      join(tuisDir, `${process.pid}.json`),
+      JSON.stringify({ pid: process.pid, block: "block:1", session, cwd: "/r/skepsis" }),
+    )
+  const postTui = (body: object) =>
+    core.handle(
+      new Request("http://ah/core/opencode-tui", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+      "opencode-tui",
+    )
+
+  core.onRex(rex({ t1: ["block:1"] }))
+  writeTui("ses_visible")
+  expect(
+    (
+      await postTui({
+        pid: process.pid,
+        block: "block:1",
+        session: "ses_visible",
+        cwd: "/r/skepsis",
+        title: "Visible work",
+      })
+    ).status,
+  ).toBe(200)
+  expect(core.registry.agents.get("block:1")).toMatchObject({
+    harness: "opencode",
+    session: "ses_visible",
+    summary: "Visible work",
+    shown: true,
+    ended: false,
+  })
+
+  // A background opencode session in the same directory emits an event: it
+  // must stay unplaced instead of overwriting block:1
+  core.receive({
+    kind: "hook",
+    event: "UserPromptSubmit",
+    harness: "opencode",
+    session: "ses_bg",
+    block: null,
+    process: null,
+    label: "skepsis",
+    cwd: "/r/skepsis",
+  })
+  expect(core.registry.agents.get("block:1")?.session).toBe("ses_visible")
+  expect(core.registry.agents.get("opencode:ses_bg")).toMatchObject({
+    session: "ses_bg",
+    busy: true,
+  })
+
+  // Navigating to home hides the pane; closing ends it
+  writeTui(null)
+  await postTui({ pid: process.pid, block: "block:1", session: null, closed: false })
+  expect(core.registry.agents.get("block:1")).toMatchObject({
+    shown: false,
+    ended: false,
+  })
+  await postTui({ pid: process.pid, block: "block:1", session: null, closed: true })
+  expect(core.registry.agents.get("block:1")).toMatchObject({
+    ended: true,
+  })
+
+  // A later background event for ses_visible does not resurrect block:1
+  core.receive({
+    kind: "hook",
+    event: "UserPromptSubmit",
+    harness: "opencode",
+    session: "ses_visible",
+    block: null,
+    process: null,
+    label: "skepsis",
+    cwd: "/r/skepsis",
+  })
+  expect(core.registry.agents.get("block:1")?.ended).toBe(true)
+  expect(core.registry.agents.get("opencode:ses_visible")?.busy).toBe(true)
+})
