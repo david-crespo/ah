@@ -1,23 +1,35 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { expect, test } from "vitest"
 import type { Pages } from "../../subjects/files/files.ts"
+import { presenter } from "../page/app.ts"
 import { LiveReload } from "../page/files.ts"
 import { HOME_FILE } from "./data.ts"
 import { homeApp } from "./routes.ts"
 
 const opened: string[] = []
+const present = presenter({ api: 7420, pages: 7421 })
 const app = homeApp(
   () => [],
-  async (path) => {
-    opened.push(path)
-  },
+  (path, _agent, req) =>
+    present(
+      req,
+      path.endsWith(".html") ? "pages" : "api",
+      `/${basename(path)}`,
+      async () => {
+        opened.push(path)
+      },
+    ),
 )
 const get = new Request("http://127.0.0.1/")
-const post = (body: unknown) =>
-  new Request("http://127.0.0.1/", { method: "POST", body: JSON.stringify(body) })
+const post = (body: unknown, host = "127.0.0.1:7421") =>
+  new Request("http://127.0.0.1/", {
+    method: "POST",
+    headers: { host },
+    body: JSON.stringify(body),
+  })
 
 test("a home page is told its data changed, and to reload for anything else", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "ah-home-")))
@@ -94,6 +106,22 @@ test("a home page's buttons open what its home.json lists, if it's there, and no
     ])
     expect(await open({ file: join(root, "home", "plan.md") })).toBe(404)
     expect(await open({ project: "Docs" })).toBe(404)
+    expect(opened).toHaveLength(2)
+    // Remotely, the opener answers with the Tailscale URL instead of opening a window
+    const doc = await app.routes(
+      "_ah/open",
+      post({ file: "plan.md" }, "mac.ts.net:7421"),
+      page,
+      null,
+    )
+    expect(await doc?.json()).toEqual({ url: "https://mac.ts.net:7420/plan.md" })
+    const stack = await app.routes(
+      "_ah/open",
+      post({ project: "ah" }, "mac.ts.net:7421"),
+      page,
+      null,
+    )
+    expect(await stack?.json()).toEqual({ url: "https://mac.ts.net:7421/index.html" })
     expect(opened).toHaveLength(2)
   } finally {
     rmSync(root, { recursive: true })

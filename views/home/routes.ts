@@ -43,8 +43,7 @@ export function homeApp(agents: () => AgentView[], open: OpenFile): PageApp {
         if (!target) return notListed()
         if (!(await stat(target).catch(() => null)))
           return new Response(`no file at ${target}`, { status: 404 })
-        return await open(target, agent).then(
-          () => new Response(null, { status: 204 }),
+        return await open(target, agent, req).catch(
           (e: Error) => new Response(e.message, { status: 500 }),
         )
       }

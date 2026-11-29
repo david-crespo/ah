@@ -21,6 +21,9 @@ const parkedMenu = byId("parked")
 const status = byId("status")
 const setup = byId("setup")
 const setupProblems = byId("setup-problems")
+// Where frames' pages are, on the site this page is on (routes.ts)
+const pagesOrigin =
+  document.querySelector<HTMLMetaElement>('meta[name="ah-pages-origin"]')?.content ?? ""
 
 let version: string | null = null
 let state: State = { focused: null, tabs: [] }
@@ -279,11 +282,13 @@ events.addEventListener("doc", (e) => {
   const {
     tab,
     path,
-    url,
+    url: given,
     frame,
   }: { tab: string; path: string | null; url: string | null; frame: boolean } = JSON.parse(
     e.data,
   )
+  // A frame's page is a path on the pages origin
+  const url = given && frame ? pagesOrigin + given : given
   const tag = frame ? "IFRAME" : "AH-MARKDOWN"
   let t = docs.get(tab)
   // Gone, or a switch between markdown and html, which needs the other

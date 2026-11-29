@@ -14,6 +14,7 @@ import { readFile } from "node:fs/promises"
 import { assetPath } from "../../platform/assets.ts"
 import type { Problem } from "../../platform/install_check.ts"
 import { ClientBundles } from "../../platform/bundle.ts"
+import { requestOrigin } from "../../platform/origin.ts"
 import type { PageBackend } from "../page/routes.ts"
 import type { DocBackend } from "../doc/routes.ts"
 import type { Core } from "../../core/core.ts"
@@ -54,7 +55,8 @@ const trackersEvent = (root: string, t: WorkspaceTrackers) =>
 const paths = (entries: TrackerEntry[]) => entries.map((a) => a.path)
 
 /** A tab's file as the page shows it: `frame` for an html page, in an
- * <iframe> of `url`, otherwise in <ah-markdown> */
+ * <iframe> of `url` on the pages origin, otherwise in <ah-markdown>. `url`
+ * is a path, since the page may be on either site. */
 interface ShownDoc {
   path: string
   url: string
@@ -268,7 +270,9 @@ export class Dashboard {
   async handle(req: Request, rest: string): Promise<Response> {
     if (rest === "") {
       this.#bundles.prebuild("client.js")
-      return new Response(await this.#page, {
+      // The pages origin of the site this page is on, for its frames
+      const pages = requestOrigin(this.options.page.pagesPort, req)
+      return new Response((await this.#page).replaceAll("{{pages-origin}}", pages), {
         headers: { "content-type": "text/html; charset=utf-8" },
       })
     }

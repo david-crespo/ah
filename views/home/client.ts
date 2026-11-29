@@ -21,6 +21,7 @@
 
 import type { AgentRow, Home, Status, Waiting } from "./data.ts"
 import { escapeHtml } from "../escape.ts"
+import { openPage } from "../page/open.ts"
 import { sameProject } from "./names.ts"
 import { isPostponed } from "./postponed.ts"
 
@@ -280,7 +281,8 @@ main.addEventListener("click", (e) => {
 })
 addEventListener("hashchange", draw)
 
-// A Stack button or a file link: the server opens it in a window
+// A Stack button or a file link: the server opens it in a window, or on
+// another device, this tab goes to it
 main.addEventListener("click", async (e) => {
   const button = (e.target as Element).closest<HTMLButtonElement>(
     "button[data-project], button[data-file]",
@@ -290,12 +292,8 @@ main.addEventListener("click", async (e) => {
   e.preventDefault()
   const { project, file } = button.dataset
   try {
-    const res = await fetch(new URL("open", threadUrl), {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(project ? { project } : { file }),
-    })
-    openError = res.ok ? "" : `Can't open it: ${(await res.text()) || res.status}`
+    await openPage(new URL("open", threadUrl), project ? { project } : { file })
+    openError = ""
   } catch (e) {
     openError = `Can't open it: ${(e as Error).message}`
   }

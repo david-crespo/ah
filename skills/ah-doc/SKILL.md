@@ -1,6 +1,6 @@
 ---
 name: ah-doc
-description: "Review/edit a Markdown or AsciiDoc draft in a browser page served by ah, connected to this session: live preview, selection comments, general conversation, and agent replies. Use when the user wants to iterate on a draft visually, or says /ah-doc."
+description: "Review/edit a Markdown or AsciiDoc draft in a browser page served by ah, connected to this session: live preview, selection comments, general conversation, and agent replies. Use when the user wants to view or iterate on a doc or draft visually, including on their phone, or says /ah-doc."
 ---
 
 # Markdown and AsciiDoc drafts in ah
@@ -40,6 +40,11 @@ for every `ah` command. opencode has no sandbox.
    `--in tab` opens a tab in the default browser instead. Opening a file
    another session opened rebinds it to this one. Other options:
 
+   - `--remote` prints the Tailscale HTTPS URL without opening a window on
+     the Mac. Use it when the user is on their phone, and send them that
+     URL. If stderr also shows `tailscale serve` commands, give those to
+     the user. Don't run them yourself, since they change what the machine
+     exposes.
    - `--diff-from [revset]` shows the file's changes since a jj revision,
      by default `@-`, the working copy's parent. On the page, ⌘D turns the
      diff on and off and B picks the revision.

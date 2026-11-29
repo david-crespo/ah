@@ -2,34 +2,51 @@
 // _ah/skepsis, in a jj workspace the page may open things in
 // (views/workspaces/app.ts). Comments go to the agent the page is bound to.
 
+import type { AgentId } from "../../model.ts"
 import { isRecord } from "../../platform/guards.ts"
 import type { PageApp } from "../page/app.ts"
 import { inWorkspace } from "../workspaces/app.ts"
 
-/** A diff a page asks for: one revision, or a range, and with `interdiff`,
- * how `to` changed `from`'s changes (jj interdiff) */
-export type DiffRequest = { rev: string } | { from: string; to: string; interdiff: boolean }
+/** A diff to show in skepsis, in the options its createApp takes: a
+ * revision or revset; a range, where an end left out is skepsis's default,
+ * with `interdiff` for jj interdiff; or `{}`, skepsis's default diff */
+export type DiffRequest =
+  | { revisions: string }
+  | { from?: string; to?: string; interdiff: boolean }
+  | Record<string, never>
 
 /** A diff to review in `cwd`, the root of a jj workspace; comments go to
- * the agent the page at `page` is bound to */
-export interface DiffSpec {
-  cwd: string
-  diff: DiffRequest
-  page: string
-}
+ * the agent `page` is bound to, or directly to `agent` */
+export type DiffSpec = { cwd: string; diff: DiffRequest } & (
+  | { page: string }
+  | { agent: AgentId | null }
+)
 
-export type OpenDiff = (spec: DiffSpec) => Promise<void>
+export type OpenDiff = (spec: DiffSpec, req: Request) => Promise<Response>
 
-/** The diff in a page's request, or null for anything else, or a revision
- * starting with "-", which jj would take for a flag */
-export function diffArgs(body: unknown): DiffRequest | null {
-  const rev = (v: unknown): v is string =>
-    typeof v === "string" && /^[^-\s][^\s]{0,499}$/.test(v)
-  if (!isRecord(body)) return null
-  if (rev(body.rev)) return { rev: body.rev }
-  if (rev(body.from) && rev(body.to))
-    return { from: body.from, to: body.to, interdiff: body.interdiff === true }
-  return null
+/** Diff specified in a request body: `rev`, `from`/`to` with optional
+ * `interdiff`, or empty for the default diff. Anything else gets the rule it
+ * breaks, for the response. */
+export function diffArgs(body: unknown): DiffRequest | string {
+  // jj would parse a revision starting with "-" as a flag
+  const rev = (v: unknown): v is string | undefined =>
+    v === undefined || (typeof v === "string" && /^[^-\s].{0,499}$/.test(v))
+  if (!isRecord(body)) return "a diff request must be a JSON object"
+  const { rev: revisions, from, to, interdiff = false } = body
+  if (!rev(revisions) || !rev(from) || !rev(to))
+    return "rev, from, and to must be revisions: one line of up to 500 characters, not starting with - or whitespace"
+  if (typeof interdiff !== "boolean") return "interdiff must be true or false"
+  if (revisions !== undefined)
+    return from === undefined && to === undefined && !interdiff
+      ? { revisions }
+      : "rev can't be combined with from, to, or interdiff"
+  if (from === undefined && to === undefined)
+    return interdiff ? "interdiff needs from, to, or both" : {}
+  return {
+    ...(from !== undefined && { from }),
+    ...(to !== undefined && { to }),
+    interdiff,
+  }
 }
 
 /** `openDiff` opens the diff a page's request names, in `cwd` if it gives
@@ -41,9 +58,8 @@ export function diffApp(openDiff: OpenDiff): PageApp {
       const body: unknown = await req.json().catch(() => null)
       return await inWorkspace(path, body, async (cwd) => {
         const diff = diffArgs(body)
-        if (!diff) return new Response("bad diff", { status: 400 })
-        await openDiff({ cwd, diff, page: path })
-        return new Response(null, { status: 204 })
+        if (typeof diff === "string") return new Response(diff, { status: 400 })
+        return await openDiff({ cwd, diff, page: path }, req)
       })
     },
   }

@@ -44,17 +44,20 @@ for every `ah` command. opencode has no sandbox.
    ```
 
    This starts the server if needed, binds the page to this session, opens
-   it in a window of its own, and returns. `--in tab`
-   opens a tab in the default browser instead, and `--no-chat` gives live reload only. Opening
-   a file another session opened rebinds it to this one.
+   it in a window of its own, and returns. `--in tab` opens a tab in the
+   default browser instead; `--no-chat` gives live reload only. Opening
+   a file another session opened rebinds it to this one. When the user is on
+   their phone, add `--remote` to print the Tailscale HTTPS URL without
+   opening a window on the Mac and send them that URL. If stderr also shows
+   `tailscale serve` commands, give those to the user. Don't run them
+   yourself, since they change what the machine exposes.
 
 3. Tell the user the page is up (one line), then end the turn. Comments
    wake the session on their own.
 
 ## On a phone
 
-The user may read the page on a phone (Remote Control, with the ah-tracker
-skill's LAN proxy), so make it work at 390px wide:
+The user may read the page on a phone, so make it work at 390px wide:
 
 - Put `<meta name="viewport" content="width=device-width, initial-scale=1">`
   in the head, or iOS lays the page out at desktop width and shrinks it.
@@ -88,24 +91,26 @@ paths in `workspaces.json` next to the page:
 { "workspaces": ["/Users/me/jj-workspaces/other-repo-feature"] }
 ```
 
-A button POSTs to a route under the page's `_ah/`, and the server
-opens a window:
+A button POSTs to a route under the page's `_ah/`. The server opens a
+window on the Mac, or when the page is open on another device, sends the tab
+there. `openPage` does both, and throws with the server's message when it
+can't:
 
 ```js
 async function open(route, body) {
   const s = document.querySelector("script[data-ah-thread]")
-  return await fetch(new URL(route, new URL(s.dataset.ahThread, location.href)), {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  })
+  const { openPage } = await import("/open.js")
+  await openPage(new URL(route, new URL(s.dataset.ahThread, location.href)), body)
 }
 // A diff: { cwd, rev }, or { cwd, from, to, interdiff: true }
-const res = await open("skepsis", { cwd, rev })
+await open("skepsis", { cwd, rev })
 // A note, as a path from cwd's .claude/notes: "doc" for a markdown or
 // AsciiDoc file, "page" for an HTML one
-const res = await open("doc", { cwd, file: "2026-11-05-plan.md" })
-if (!res.ok) button.title = await res.text()
+try {
+  await open("doc", { cwd, file: "2026-11-05-plan.md" })
+} catch (e) {
+  button.title = e.message
+}
 ```
 
 ah adds that script tag after the page's own scripts run, so look it up on

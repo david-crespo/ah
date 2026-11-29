@@ -40,7 +40,10 @@ const list = (workspaces: string[]) =>
 /** The app, and the files it opened */
 function app(from = page) {
   const opened: string[] = []
-  const routes = noteApp(async (path) => void opened.push(path))
+  const routes = noteApp(async (path) => {
+    opened.push(path)
+    return new Response(null, { status: 204 })
+  })
   const post = (body: unknown, sub = "_ah/doc") =>
     routes.routes(
       sub,

@@ -15,7 +15,6 @@ import { type Jjack, jjackLibrary, readStatus, runJjack } from "./jjack.ts"
 
 const json = (data: unknown) => Response.json(data, { headers: noStore })
 const failed = (e: Error) => new Response(e.message, { status: 500 })
-const done = () => new Response(null, { status: 204 })
 
 /** `openDoc` opens a PR's body. `confirm`, `jjack`, `gh`, and `ai` are for
  * tests, which answer the sheet and stand in for jjack, gh, and ai. */
@@ -36,7 +35,7 @@ export function stackApp(
         const { tip }: { tip?: unknown } = await req.json().catch(() => ({}))
         const body = typeof tip === "string" ? await ensureBody(path, tip) : null
         if (!body) return new Response("not a PR in this stack", { status: 404 })
-        return await openDoc(body, agent).then(done, failed)
+        return await openDoc(body, agent, req).catch(failed)
       }
       if (sub === "_ah/jjack" && req.method === "POST") {
         // The page's own URL, which its window was opened at

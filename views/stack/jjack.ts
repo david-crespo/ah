@@ -248,7 +248,7 @@ export async function runJjack(
     if (yes === null)
       throw new Refused(
         409,
-        "Running jjack needs this page in ah's window: open it with ah tool stack",
+        "Running jjack asks you in ah's window for this page, on the Mac, so it can't run from here: run it from there (ah tool stack opens it)",
       )
     if (!yes) return Response.json({ done: false, output: "cancelled" })
     const out = captureOut()

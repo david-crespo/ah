@@ -198,23 +198,10 @@ becomes current.
 
 ## On the phone
 
-When the user is away from the desk but on the same network (Remote Control
-from the phone), they can read the tracker, or a home page (the ah-home
-skill), in the phone's browser. ah only
-listens on 127.0.0.1, so run the read-only proxy, `lan-proxy.mjs` in this
-skill's directory, outside the sandbox (it binds a LAN port), in the
-background:
+When the user is on their phone, add `--remote` to print the Tailscale HTTPS URL without opening a window on the Mac and send them that URL:
 
-```
-node <this skill's directory>/lan-proxy.mjs <lan-ip> <page-id>...
+```sh
+ah tool page <path> --remote
 ```
 
-The LAN IP is the `inet` address on the local network in `ifconfig` output
-(`192.168.…`); `ipconfig getifaddr en0` fails in the sandbox. Page ids are the
-first column of `ah window ls`, and an html page can go alongside the
-tracker. It prints a URL per page to give the user. The page doesn't reload
-live (pull to refresh) and comments and Go don't work from it: the proxy
-passes only GETs and no socket. A home page still updates, since it asks for
-its data every few seconds. For a server on another port, set `AH_PAGES_PORT`
-to its pages port (one above its port); `AH_PROXY_PORT` changes the port the
-proxy listens on (7430). Stop it when the user is back.
+The page works as it does on the Mac: live reload, comments, and Go. If stderr also shows `tailscale serve` commands, give those to the user. Don't run them yourself, since they change what the machine exposes.

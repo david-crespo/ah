@@ -422,12 +422,8 @@
         }
         button.disabled = true
         try {
-          const res = await fetch(new URL(route, threadUrl), {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(body),
-          })
-          if (!res.ok) throw new Error((await res.text()) || `${res.status}`)
+          const { openPage } = await import("/open.js")
+          await openPage(new URL(route, threadUrl), body)
           button.classList.remove("failed")
           button.title = route === "skepsis" ? "Open in skepsis" : ""
         } catch (e) {

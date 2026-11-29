@@ -21,6 +21,7 @@ export const bundles = {
   // A stack's page and a home page are pages too, so the pages port serves
   // their scripts
   page: {
+    "open.js": "open.ts",
     "chat.js": "client.ts",
     "task_list.js": "task_list.ts",
     "stack.js": "../stack/client.ts",

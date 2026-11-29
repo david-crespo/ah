@@ -35,6 +35,10 @@ export interface Status {
   startedAt: number | null
   /** null from an older server */
   rex: RexHealth | null
+  /** The tailnet host the server accepts Tailscale Serve requests on, or null
+   * if it has no cached identity or
+   * predates this field */
+  tailscale: { host: string } | null
 }
 
 /** What the server on this port says about itself, or null if nothing
@@ -50,7 +54,7 @@ export async function status(port: number, timeoutMs = 1000): Promise<Status | n
     return null
   }
   if (!isRecord(body)) return null
-  const { pid, pages, views, startedAt, rex } = body
+  const { pid, pages, views, startedAt, rex, tailscale } = body
   if (typeof pid !== "number" || typeof pages !== "number") return null
   // A server from before these were reported, which a restart has to stop
   return {
@@ -60,6 +64,10 @@ export async function status(port: number, timeoutMs = 1000): Promise<Status | n
     startedAt: typeof startedAt === "number" ? startedAt : null,
     // The same build's, so its shape is trusted
     rex: isRecord(rex) && isRecord(rex.events) ? (rex as unknown as RexHealth) : null,
+    tailscale:
+      isRecord(tailscale) && typeof tailscale.host === "string"
+        ? { host: tailscale.host }
+        : null,
   }
 }
 

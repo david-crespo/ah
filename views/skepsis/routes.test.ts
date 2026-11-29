@@ -4,6 +4,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { App, AppOptions } from "@oxide/skepsis"
 import { afterEach, beforeEach, expect, test } from "vitest"
+import { resolveBinding } from "../../subjects/files/routes.ts"
+import { MemoryDirectory } from "../../subjects/files/testing.ts"
 import type { DiffSpec } from "./app.ts"
 import { SkepsisView } from "./routes.ts"
 
@@ -35,16 +37,17 @@ function fake() {
 
 const spec = (rev: string): DiffSpec => ({
   cwd: "/repo",
-  diff: { rev },
+  diff: { revisions: rev },
   page: "/repo/stack/index.html",
 })
+const noAgent = () => null
 const rest = (path: string) => path.slice("/view/skepsis/".length)
 const get = (view: SkepsisView, path: string, init?: RequestInit) =>
   view.handle(new Request(`http://127.0.0.1:7420${path}`, init), rest(path).split("?")[0])
 
 test("a diff's page is served at the id open gives, and nothing else is", async () => {
   const { create } = fake()
-  const view = new SkepsisView(async () => {}, create)
+  const view = new SkepsisView(async () => {}, noAgent, create)
   const path = await view.open(spec("@"))
   expect(path).toMatch(/^\/view\/skepsis\/skepsis~[\w-]+~[\w-]+\/$/)
   expect((await get(view, path)).status).toBe(200)
@@ -60,7 +63,7 @@ test("a diff's page is served at the id open gives, and nothing else is", async 
 
 test("the app sees its own path, the query, and the body", async () => {
   const { create } = fake()
-  const view = new SkepsisView(async () => {}, create)
+  const view = new SkepsisView(async () => {}, noAgent, create)
   const path = await view.open(spec("@"))
   const res = await get(view, `${path}api/send?x=1`, { method: "POST", body: "hi" })
   expect(await res.json()).toEqual({
@@ -74,7 +77,11 @@ test("the app sees its own path, the query, and the body", async () => {
 test("the same diff has the same id and one app, and its Send goes to send", async () => {
   const { made, create } = fake()
   const sent: [DiffSpec, string][] = []
-  const view = new SkepsisView(async (s, text) => void sent.push([s, text]), create)
+  const view = new SkepsisView(
+    async (s, text) => void sent.push([s, text]),
+    noAgent,
+    create,
+  )
   expect(await view.open(spec("@"))).toBe(await view.open(spec("@")))
   expect(made).toHaveLength(1)
   expect(made[0]).toMatchObject({ cwd: "/repo", vcs: "jj", revisions: "@", guard: false })
@@ -84,7 +91,7 @@ test("the same diff has the same id and one app, and its Send goes to send", asy
 
 test("a range's diff passes from, to, and interdiff on as skepsis takes them", async () => {
   const { made, create } = fake()
-  const view = new SkepsisView(async () => {}, create)
+  const view = new SkepsisView(async () => {}, noAgent, create)
   const range = { from: "a", to: "b", interdiff: true }
   await view.open({ ...spec("@"), diff: range })
   expect(made[0]).toMatchObject({ vcs: "jj", ...range })
@@ -93,7 +100,7 @@ test("a range's diff passes from, to, and interdiff on as skepsis takes them", a
 
 test("the 17th diff forgets the one used longest ago, which comes back on its next request", async () => {
   const { made, create } = fake()
-  const view = new SkepsisView(async () => {}, create)
+  const view = new SkepsisView(async () => {}, noAgent, create)
   const paths = []
   for (let i = 0; i < 17; i++) paths.push(await view.open(spec(`r${i}`)))
   expect(made).toHaveLength(17)
@@ -109,7 +116,7 @@ test("the 17th diff forgets the one used longest ago, which comes back on its ne
 
 test("a diff that fails isn't kept", async () => {
   const { made, create, failing } = fake()
-  const view = new SkepsisView(async () => {}, create)
+  const view = new SkepsisView(async () => {}, noAgent, create)
   failing(true)
   await expect(view.open(spec("nope"))).rejects.toThrow("no such revision")
   failing(false)
@@ -127,10 +134,10 @@ test("with skepsis itself, a jj repo's diff loads", async () => {
   execFileSync("jj", ["git", "init", repo])
   writeFileSync(join(repo, "a.txt"), "hello\n")
   jj("describe", "-m", "Add a")
-  const view = new SkepsisView(async () => {})
+  const view = new SkepsisView(async () => {}, noAgent)
   const path = await view.open({
     cwd: repo,
-    diff: { rev: "@" },
+    diff: { revisions: "@" },
     page: join(repo, "x.html"),
   })
   const page = await get(view, path)
@@ -140,3 +147,59 @@ test("with skepsis itself, a jj repo's diff loads", async () => {
   expect(diff.status).toBe(200)
   expect(await diff.text()).toContain("a.txt")
 }, 20_000)
+
+test("POST /view/skepsis/open mints a diff URL for ah tool diff", async () => {
+  const { made, create } = fake()
+  const sent: [DiffSpec, string][] = []
+  const directory = new MemoryDirectory()
+  const view = new SkepsisView(
+    async (s, text) => void sent.push([s, text]),
+    (binding) => resolveBinding(directory, binding),
+    create,
+  )
+  const open = (body: unknown) =>
+    view.handle(
+      new Request("http://127.0.0.1:7420/view/skepsis/open", {
+        method: "POST",
+        body: JSON.stringify(body),
+      }),
+      "open",
+    )
+  // Default diff with an agent id
+  const res = await open({ cwd: "/repo", address: null, agentId: "agent-1" })
+  expect(res.status).toBe(200)
+  const { url } = (await res.json()) as { url: string }
+  expect(url).toMatch(/^\/view\/skepsis\/skepsis~/)
+  expect(made[0]).toMatchObject({ cwd: "/repo", vcs: "jj", guard: false })
+  expect(made[0]).not.toHaveProperty("revisions")
+  await (made[0].send as (p: { prompt: string }) => Promise<void>)({ prompt: "nit" })
+  expect(sent).toEqual([[{ cwd: "/repo", diff: {}, agent: "agent-1" }, "nit"]])
+  // A revision or a range
+  await open({ cwd: "/repo", address: null, diff: { rev: "@" } })
+  await open({
+    cwd: "/repo",
+    address: null,
+    diff: { from: "main", to: "@", interdiff: true },
+  })
+  expect(made.slice(1)).toMatchObject([
+    { revisions: "@" },
+    { from: "main", to: "@", interdiff: true },
+  ])
+  // The agent ah tool diff runs in, reachable where it says
+  const address = { harness: "claude", socket: "/s/1.sock" }
+  const agent = { harness: "claude", session: "s1", block: "block:1", process: null }
+  await open({ cwd: "/repo", address, agent, diff: { rev: "x" } })
+  expect(directory.addresses.get("block:1")).toEqual(address)
+  await (made[3].send as (p: { prompt: string }) => Promise<void>)({ prompt: "x" })
+  expect(sent[1]).toEqual([
+    { cwd: "/repo", diff: { revisions: "x" }, agent: "block:1" },
+    "x",
+  ])
+  // Rejects relative cwd, conflicting rev + from, or a malformed binding,
+  // saying which rule a diff breaks
+  expect((await open({ cwd: "relative", address: null })).status).toBe(400)
+  const both = await open({ cwd: "/repo", address: null, diff: { rev: "@", from: "main" } })
+  expect(both.status).toBe(400)
+  expect(await both.text()).toBe("rev can't be combined with from, to, or interdiff")
+  expect((await open({ cwd: "/repo", address: { harness: "nope" } })).status).toBe(400)
+})

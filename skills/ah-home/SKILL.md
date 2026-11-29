@@ -28,8 +28,12 @@ ah tool home home/index.html --title 'Concierge'
 
 ah writes the page and a `home.json` next to it, opens it in a window, and
 binds it to this session, so comments and messages on the page come to you.
-Run the same command without `--title` to open an existing one. Keep the
-directory versioned if you can: its history shows what was waiting when.
+Run the same command without `--title` to open an existing one. When the
+user is on their phone, add `--remote` to print the Tailscale HTTPS URL
+without opening a window on the Mac and send them that URL. If stderr also
+shows `tailscale serve` commands, give those to the user. Don't run them
+yourself, since they change what the machine exposes. Keep the directory
+versioned if you can: its history shows what was waiting when.
 
 ## The prose file
 
@@ -115,9 +119,9 @@ opened.
 - A waiting item's text links to `link`, a URL, or `file`, and each of its
   `links` has a `label` and an `href` or a `file`. A file is a markdown file,
   which opens in a doc page, or an HTML page, which opens in its page, in a
-  window bound to you, as `ah tool doc` or `ah tool page` would open it. Use
-  a file rather than the URL of an ah page, which opens in the browser and
-  changes with the port.
+  window bound to you, as `ah tool doc` or `ah tool page` would open it, or
+  on the phone, in the same tab. Use a file rather than the URL of an ah
+  page, which opens in the browser and changes with the port.
 - Paths in `stack` and `file` are absolute or relative to `home.json`. The
   page opens only files `home.json` lists, so add one there before you point
   the user at it.

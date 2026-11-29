@@ -67,9 +67,10 @@ function socket() {
 
 test("binding a file again moves it to the new agent", async () => {
   const a = await md("a.md")
-  await files.bind(a, { harness: "claude", socket: "/s/1.sock" }, "block:1")
+  await files.bind(a, "block:1")
   const codex = { harness: "codex" as const, thread: "t1", pid: process.pid }
-  const info = await files.bind(a, codex, "block:2")
+  directory.bind("block:2", codex)
+  const info = await files.bind(a, "block:2")
   expect(files.binding(a)).toEqual("block:2")
   expect(directory.route(fileSubject(a))).toEqual({ address: codex, via: "agent" })
   expect(info).toMatchObject({ path: a, agent: "block:2", views: [] })
@@ -80,7 +81,7 @@ test("binding a file again moves it to the new agent", async () => {
 
 test("showing a file leaves its binding alone", async () => {
   const a = await md("a.md")
-  await files.bind(a, null, "block:1")
+  await files.bind(a, "block:1")
   expect(await files.show(a)).toMatchObject({ agent: "block:1" })
   expect(await files.show(join(dir, "gone.md"))).toEqual(null)
 })

@@ -31,7 +31,7 @@ import type { TrackerStatus } from "../../model.ts"
 import type { Trackers } from "../../core/trackers.ts"
 import type { Upgrades } from "../../core/upgrades.ts"
 import { ClientBundles } from "../../platform/bundle.ts"
-import { redirect } from "../../platform/origin.ts"
+import { redirect, requestOrigin } from "../../platform/origin.ts"
 import { plainlyUnder } from "../../platform/paths.ts"
 import { chatStylesheet, selectionPopover } from "../thread/page.ts"
 import { threadRoute } from "../../subjects/thread/routes.ts"
@@ -84,8 +84,7 @@ export function inject(
 export class PageBackend {
   files: Files<LiveReload>
   #bundles = new ClientBundles("page")
-  /** Where the pages are */
-  readonly pagesOrigin: string
+  readonly pagesPort: number
 
   #trackers: Pick<Trackers, "setStatus" | "statusOf"> | null
   #apps: PageApp[]
@@ -107,10 +106,8 @@ export class PageBackend {
     this.#trackers = trackers
     this.#apps = apps
     this.#upgrades = upgrades
-    this.pagesOrigin = `http://127.0.0.1:${pagesPort}`
-    this.files = new Files(port, pageFiles(apps), directory, {
-      pageOrigin: this.pagesOrigin,
-    })
+    this.pagesPort = pagesPort
+    this.files = new Files(port, pageFiles(apps), directory)
   }
 
   /** `path` for the dashboard to show in a frame, leaving any binding
@@ -127,8 +124,8 @@ export class PageBackend {
       page: async (req, _path, id, sub) => {
         if (req.method !== "GET") return notFound()
         const { search } = new URL(req.url)
-        const url = new URL(`/view/page/${id}/${sub}${search}`, this.pagesOrigin)
-        return Response.redirect(url, 302)
+        const origin = requestOrigin(this.pagesPort, req)
+        return Response.redirect(`${origin}/view/page/${id}/${sub}${search}`, 302)
       },
     })
     if (fileResponse) return fileResponse

@@ -44,6 +44,7 @@ import type { Status, StatusEntry } from "jjack"
 import type { GithubPr, GithubPrs } from "./github.ts"
 import type { Command } from "./jjack.ts"
 import { escapeHtml } from "../escape.ts"
+import { openPage } from "../page/open.ts"
 import { arrangeRows, CHECK_ICON, COPY_ICON, formatMessage, isCollapsed } from "./layout.ts"
 
 const threadUrl = (() => {
@@ -668,6 +669,7 @@ function paintButtons() {
 
 // A diff stat: the server starts skepsis on the diff, or shows the one
 // already running. A PR's Body button: the server opens its body's doc page.
+// On another device, this tab goes to either.
 main.addEventListener("click", async (e) => {
   const button = (e.target as Element).closest<HTMLButtonElement>(BUTTONS)
   if (!button) return
@@ -680,14 +682,12 @@ main.addEventListener("click", async (e) => {
   paintButtons()
   let error = ""
   try {
-    const res = await fetch(new URL(diff ? "skepsis" : "pr-body", threadUrl), {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: diff ?? JSON.stringify({ tip: body }),
-    })
-    if (!res.ok) error = (await res.text()) || `${res.status}`
+    await openPage(
+      new URL(diff ? "skepsis" : "pr-body", threadUrl),
+      diff ? JSON.parse(diff) : { tip: body },
+    )
   } catch (e) {
-    error = String(e)
+    error = (e as Error).message
   }
   if (error) requests.set(key, error)
   else requests.delete(key)

@@ -154,6 +154,8 @@ export interface FileType<L extends Live> {
 export interface FileInfo {
   id: string
   path: string
+  /** The path of its page, on the API port for a doc and the pages port for
+   * an HTML page */
   url: string
   /** The agent's id */
   agent: string | null
@@ -166,10 +168,6 @@ export interface FileInfo {
   views: Location[]
 }
 
-export interface FilesOptions {
-  pageOrigin?: string
-}
-
 export class Files<L extends Live> {
   // Each file a page has shown since the server started, kept for its
   // presence, which notices read after the pages are gone
@@ -179,42 +177,25 @@ export class Files<L extends Live> {
   #teardowns = new Map<string, ReturnType<typeof setTimeout>>()
   #threads = new Map<string, Promise<Thread>>()
   #port: number
-  #pageOrigin: string
-  #directory: AgentDirectory
+  /** Where each file's requests go */
+  readonly directory: AgentDirectory
   readonly type: FileType<L>
 
-  /** `port` is the server's, for telling the agent which one to answer, and
-   * `directory` where each file's requests go. `pageOrigin` is where the
-   * pages are, if not on the server's own origin (page's, on a port of their
-   * own). */
-  constructor(
-    port: number,
-    type: FileType<L>,
-    directory: AgentDirectory,
-    { pageOrigin = "" }: FilesOptions = {},
-  ) {
+  /** `port` is the server's, for telling the agent which one to answer */
+  constructor(port: number, type: FileType<L>, directory: AgentDirectory) {
     this.#port = port
     this.type = type
-    this.#pageOrigin = pageOrigin
-    this.#directory = directory
-  }
-
-  /** The id of the agent `ref` names, if the directory knows it */
-  agentId(ref: AgentRef): AgentId | null {
-    return this.#directory.agentId(ref)
+    this.directory = directory
   }
 
   #subject(path: string): Subject {
     return { kind: this.type.kind, path }
   }
 
-  /** For `ah tool doc` and `page`: bind the file to `agent`, if given, which can be
-   * reached at `from`, and expect a page, which is on its way */
-  async bind(path: string, from: Address | null, agent: AgentId | null): Promise<FileInfo> {
-    if (agent) {
-      this.#directory.bind(agent, from)
-      this.#directory.bindSubject(this.#subject(path), agent)
-    }
+  /** For `ah tool doc` and `page`: bind the file to `agent`, if given, and
+   * expect a page, which is on its way */
+  async bind(path: string, agent: AgentId | null): Promise<FileInfo> {
+    if (agent) this.directory.bindSubject(this.#subject(path), agent)
     this.pages(path).presence.expect()
     // Send this agent what no agent took, and tell the pages if it's there
     await (await this.thread(path)).refresh()
@@ -223,7 +204,7 @@ export class Files<L extends Live> {
 
   /** The agent the file is bound to */
   binding(path: string): AgentId | null {
-    return this.#directory.binding(this.#subject(path))
+    return this.directory.binding(this.#subject(path))
   }
 
   /** The info of a file to show without binding it, like the dashboard's;
@@ -305,7 +286,7 @@ export class Files<L extends Live> {
       const subject = this.#subject(path)
       const bound = {
         subject,
-        address: () => this.#directory.route(subject)?.address ?? null,
+        address: () => this.directory.route(subject)?.address ?? null,
       }
       thread = Thread.open(bound, {
         kind: this.type.kind,
@@ -317,7 +298,7 @@ export class Files<L extends Live> {
           const live = this.#live.get(path)
           return (live && (await (await live).context?.())) ?? null
         },
-        hold: (held) => this.#directory.hold(subject, held),
+        hold: (held) => this.directory.hold(subject, held),
       })
       // A log it couldn't read is tried again next time
       thread.catch(() => this.#threads.delete(path))
@@ -364,12 +345,12 @@ export class Files<L extends Live> {
   }
 
   info(path: string): FileInfo {
-    const route = this.#directory.route(this.#subject(path))
+    const route = this.directory.route(this.#subject(path))
     const id = fileId(path)
     return {
       id,
       path,
-      url: `${this.#pageOrigin}/view/${this.type.kind}/${id}/`,
+      url: `/view/${this.type.kind}/${id}/`,
       agent: this.binding(path),
       address: route ? describeAddress(route.address) : null,
       addressAlive: addressAlive(route?.address ?? null),

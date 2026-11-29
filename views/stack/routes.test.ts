@@ -1,14 +1,16 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { expect, test, vi } from "vitest"
 import type { Pages } from "../../subjects/files/files.ts"
+import { presenter } from "../page/app.ts"
 import { LiveReload } from "../page/files.ts"
 import { STACK_FILE } from "./data.ts"
 import { stackApp } from "./routes.ts"
 
-const app = stackApp(async () => {})
+const done = async () => new Response(null, { status: 204 })
+const app = stackApp(done)
 
 test("a stack's page is told its data changed, and to reload for anything else", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "ah-live-")))
@@ -63,6 +65,42 @@ test("other pages aren't the app's", async () => {
   const page = join(root, "index.html")
   try {
     expect(await app.watch!(page)).toBeNull()
+  } finally {
+    rmSync(root, { recursive: true })
+  }
+})
+
+test("a PR's Body button opens a window, or remotely gives its Tailscale URL", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "ah-stack-")))
+  const page = join(root, "index.html")
+  writeFileSync(
+    join(root, STACK_FILE),
+    JSON.stringify({ prs: [{ tip: "one", title: "One", body: "one.md" }] }),
+  )
+  const opened: string[] = []
+  const present = presenter({ api: 7420, pages: 7421 })
+  const app = stackApp((path, _agent, req) =>
+    present(req, "api", `/${basename(path)}`, async () => {
+      opened.push(path)
+    }),
+  )
+  const post = (host: string) =>
+    app.routes(
+      "_ah/pr-body",
+      new Request("http://127.0.0.1/", {
+        method: "POST",
+        headers: { host },
+        body: JSON.stringify({ tip: "one" }),
+      }),
+      page,
+      null,
+    )
+  try {
+    expect((await post("127.0.0.1:7421"))?.status).toBe(204)
+    expect(opened).toEqual([join(root, "one.md")])
+    const body = await post("mac.ts.net:7421")
+    expect(await body?.json()).toEqual({ url: "https://mac.ts.net:7420/one.md" })
+    expect(opened).toHaveLength(1)
   } finally {
     rmSync(root, { recursive: true })
   }

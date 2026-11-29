@@ -6,7 +6,7 @@
 import type { FileUpgrade } from "../../core/upgrades.ts"
 
 /** Served at /<name> on the pages port */
-export const PUBLIC_SCRIPTS = ["task_list.js", "stack.js", "home.js"]
+export const PUBLIC_SCRIPTS = ["task_list.js", "stack.js", "home.js", "open.js"]
 
 /** Where pages loaded them from: views/html/ until the views were renamed
  * doc and page, then views/page/ */
@@ -33,4 +33,12 @@ export const pageScripts: FileUpgrade = {
   what: "Load task_list.js and stack.js from /task_list.js and /stack.js",
   needs: (text) => OLD_SRC.test(text),
   how: "In the script tag that loads task_list.js or stack.js, change the src from /view/html/<name>.js or /view/page/<name>.js to /<name>.js. Nothing else on the page changes.",
+}
+
+export const workstreamOpener: FileUpgrade = {
+  what: "Update workstream buttons for remote pages",
+  needs: (html) =>
+    html.includes("async function openIn(route, body, button)") &&
+    html.includes("fetch(new URL(route, threadUrl)"),
+  how: "In the workstream page’s openIn handler, import openPage from /open.js and call await openPage(new URL(route, threadUrl), body) in place of the fetch and response handling. See the current ah-workstream template.",
 }

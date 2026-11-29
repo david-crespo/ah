@@ -67,7 +67,7 @@ describe("the API and pages ports", () => {
 
   test("a page lives on the pages port, and the API port sends it there", async () => {
     const { id, url } = await open("report.html")
-    expect(url).toEqual(`http://127.0.0.1:7421/view/page/${id}/`)
+    expect(url).toEqual(`/view/page/${id}/`)
     const page = await pages(`${id}/`)
     expect(await page.text()).toContain("<p>hi</p>")
     expect((await pages(`${id}/data.json`)).status).toEqual(200)

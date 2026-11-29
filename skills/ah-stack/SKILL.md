@@ -50,7 +50,12 @@ binds it to this session. Without a stack file there, it writes an empty one
 to fill in. Run the same command without `--title` to open an existing page.
 With no file, it looks for stack pages in this workspace's `.claude/notes`:
 it opens the only one, or with several, the user picks one in the terminal,
-so give a path when you know which one you want.
+so give a path when you know which one you want. When the user is on their
+phone, add `--remote` to print the Tailscale HTTPS URL without opening a
+window on the Mac and send them that URL; the page's diff stats and Body
+buttons then navigate the same tab. If stderr also shows `tailscale serve`
+commands, give those to the user. Don't run them yourself, since they change
+what the machine exposes.
 
 ## The stack file
 
@@ -134,7 +139,8 @@ or a land's sync stopped. It runs that sync alone.
 Clicking a button opens a native sheet in ah's window for the page, listing
 what the command will do. Only confirming there runs it. jjack's log then
 shows on the page. In a browser tab, the buttons are disabled, since only ah's window
-can show the sheet.
+can show the sheet. Push, Land, and Sync also fail from a phone, since they
+ask for confirmation in a sheet on the Mac's window.
 
 These are the user's actions. Never call the page's routes for them. When the
 user asks you to push, run `jjack submit <file> [--upto <tip>] [-m '<message>']`

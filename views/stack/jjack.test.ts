@@ -129,7 +129,7 @@ function app(
     asked.push(q)
     return await answer(q)
   }
-  const routes = stackApp(async () => {}, confirm, jjack)
+  const routes = stackApp(async () => new Response(null, { status: 204 }), confirm, jjack)
   const run = async (command: string, tip: string | null, message = "") => {
     const req = new Request("http://127.0.0.1:7521/view/page/stack-1/_ah/jjack", {
       method: "POST",

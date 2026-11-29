@@ -51,7 +51,7 @@ beforeEach(() => {
   dashboard = new Dashboard({
     core,
     doc: {} as DocBackend,
-    page: {} as PageBackend,
+    page: { pagesPort: 7421 } as PageBackend,
     setupProblems: () => setupProblems,
   })
   dashboard.onRex({
@@ -126,4 +126,24 @@ test("a page hears what's wrong with ah's setup, and when that changes", async (
   vi.advanceTimersByTime(15_000)
   expect(await health()).toEqual({ rex: null, setup: [] })
   await reader.cancel()
+})
+
+test("the page's frames are on the pages port of the site it's on", async () => {
+  const page = async (host: string) => {
+    const req = new Request("http://ah/view/dashboard/", { headers: { host } })
+    const html = await (await dashboard.handle(req, "")).text()
+    const csp = html.match(/http-equiv="Content-Security-Policy"\s+content="([^"]*)"/)?.[1]
+    return {
+      frames: csp?.match(/frame-src ([^;]*)/)?.[1],
+      origin: html.match(/name="ah-pages-origin" content="([^"]*)"/)?.[1],
+    }
+  }
+  expect(await page("127.0.0.1:7420")).toEqual({
+    frames: "http://127.0.0.1:* http://127.0.0.1:7421",
+    origin: "http://127.0.0.1:7421",
+  })
+  expect(await page("mac.example.ts.net:7420")).toEqual({
+    frames: "http://127.0.0.1:* https://mac.example.ts.net:7421",
+    origin: "https://mac.example.ts.net:7421",
+  })
 })

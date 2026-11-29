@@ -34,10 +34,12 @@ import { WebSocketServer, type WebSocket } from "ws"
 import { Dashboard } from "./views/dashboard/routes.ts"
 import { DocBackend } from "./views/doc/routes.ts"
 import { PageBackend } from "./views/page/routes.ts"
-import { pageScripts } from "./views/page/upgrade.ts"
+import { pageScripts, workstreamOpener } from "./views/page/upgrade.ts"
+import { type OpenFile, presenter } from "./views/page/app.ts"
 import { stackApp } from "./views/stack/routes.ts"
 import { diffApp, type OpenDiff } from "./views/skepsis/app.ts"
 import { SkepsisView } from "./views/skepsis/routes.ts"
+import { resolveBinding } from "./subjects/files/routes.ts"
 import { noteApp } from "./views/workspaces/app.ts"
 import { homeApp } from "./views/home/routes.ts"
 import { tool } from "./cli/tool.ts"
@@ -55,9 +57,15 @@ import { boxCss } from "./views/dashboard/box.ts"
 import { die, portOption } from "./cli/shared.ts"
 import { installProblems } from "./platform/install_check.ts"
 import { scrubSessionEnv } from "./platform/session.ts"
-import { frameAncestors, gateHeaders, redirect, requestGate } from "./platform/origin.ts"
+import {
+  frameAncestors,
+  type GateRequest,
+  gateRequest,
+  redirect,
+} from "./platform/origin.ts"
+import { TailscaleIdentity } from "./platform/tailscale.ts"
 import { themeCss } from "./views/theme.ts"
-import { type AgentId, type FileKind, fileKind, type RexState } from "./model.ts"
+import { type FileKind, fileKind, type RexState } from "./model.ts"
 import { showPage, windows } from "./cli/files.ts"
 import { showUrl } from "./platform/window.ts"
 import {
@@ -125,7 +133,10 @@ async function serve(port: number) {
   // Both ports before anything else: a second server, from two commands
   // starting one at once, dies here rather than delivering held messages
   // again and saving its registry over the winner's. Requests wait for the
-  // setup below.
+  // setup below. Reading the Tailscale identity the gates take touches none
+  // of ah's state, so the first read runs while the ports bind.
+  const tailscale = new TailscaleIdentity()
+  const identity = tailscale.refresh()
   const { promise: ready, resolve: setUp } = Promise.withResolvers<void>()
   const sockets = new WebSocketServer({ noServer: true })
   const refuse = (socket: Duplex, status: string) => {
@@ -144,21 +155,23 @@ async function serve(port: number) {
     framedBy?: number,
   ) =>
     new Promise<void>((resolve, reject) => {
-      const allowed = requestGate(p, { framedBy })
-      const gated = async (req: Request) => {
+      const allows = async (req: GateRequest) => {
         await ready
-        return allowed(gateHeaders(req.headers))
+        return await tailscale.allows(p, framedBy, req)
+      }
+      const gated = async (req: Request) =>
+        (await allows(gateRequest(req.url, req.headers)))
           ? fetch(req)
           : new Response("forbidden", { status: 403 })
-      }
       const server = nodeServe({ fetch: gated, port: p, hostname: "127.0.0.1" }, () =>
         resolve(),
       )
       server.on("upgrade", async (req, socket, head) => {
-        await ready
-        if (!allowed(gateHeaders(req.headers))) return refuse(socket, "403 Forbidden")
-        const { pathname, searchParams } = new URL(req.url ?? "/", "http://127.0.0.1")
-        const accept = upgrade(pathname, searchParams)
+        const parsed = URL.parse(req.url ?? "/", "http://127.0.0.1")
+        if (!parsed) return refuse(socket, "400 Bad Request")
+        if (!(await allows(gateRequest(parsed.href, req.headers))))
+          return refuse(socket, "403 Forbidden")
+        const accept = upgrade(parsed.pathname, parsed.searchParams)
         if (!accept) return refuse(socket, "404 Not Found")
         sockets.handleUpgrade(req, socket, head, accept)
       })
@@ -213,33 +226,40 @@ async function serve(port: number) {
   // The core: the agents, and where pages find the ones they're bound to
   const core = Core.load()
   // Files in people's repos that use an old ah format
-  const upgrades = new Upgrades([pageScripts])
+  const upgrades = new Upgrades([pageScripts, workstreamOpener])
   core.useUpgrades(upgrades)
   const docBackend = new DocBackend(port, core.directory)
   // A stack page's PR body, the stacks and files a home page lists, and the
   // notes a page's buttons ask for (views/workspaces/app.ts) open in a
-  // window, as `ah tool doc` or `ah tool page` would open them
-  const openFile = async (path: string, agent: AgentId | null) => {
-    const { files } = fileKind(path) === "page" ? pageBackend : docBackend
-    const { url, views } = await files.bind(path, null, agent)
-    await showPage("window", new URL(url, `http://127.0.0.1:${port}`), path, views)
+  // window, as `ah tool doc` or `ah tool page` would open them, or on
+  // another device, in the tab that asked. Bound either way, so the file's
+  // agent is there before the page loads.
+  const present = presenter({ api: port, pages: pagesPort })
+  const openFile: OpenFile = async (path, agent, req) => {
+    const html = fileKind(path) === "page"
+    const { files } = html ? pageBackend : docBackend
+    const { url, views } = await files.bind(path, agent)
+    return await present(req, html ? "pages" : "api", `${url}?in=tab`, (href) =>
+      showPage("window", new URL(href), path, views),
+    )
   }
   // A page's diff buttons, like a stack page's diff stats: the diff in
   // skepsis, whose comments go to the agent the page is bound to when
   // they're sent. Its URL is the same for
   // the same diff, so a second click brings the first window forward.
-  const skepsisView = new SkepsisView((spec, text) =>
-    core.sendTo(pageBackend.files.binding(spec.page), text, spec.cwd),
+  const skepsisView = new SkepsisView(
+    (spec, text) =>
+      core.sendTo(
+        "page" in spec ? pageBackend.files.binding(spec.page) : spec.agent,
+        text,
+        spec.cwd,
+      ),
+    (binding) => resolveBinding(core.directory, binding),
   )
-  const openDiff: OpenDiff = async (spec) => {
-    const path = await skepsisView.open(spec)
-    await showUrl(
-      "window",
-      `http://127.0.0.1:${port}${path}`,
-      { name: "skepsis", badge: "S", color: "#475569" },
-      true,
+  const openDiff: OpenDiff = async (spec, req) =>
+    await present(req, "api", await skepsisView.open(spec), (url) =>
+      showUrl("window", url, { name: "skepsis", badge: "S", color: "#475569" }, true),
     )
-  }
   const pageBackend = new PageBackend(
     port,
     pagesPort,
@@ -320,8 +340,8 @@ async function serve(port: number) {
   const cssResponse = (text: string) =>
     new Response(text, { headers: { "content-type": "text/css; charset=utf-8" } })
 
-  const handler = (req: Request) => {
-    const { pathname } = new URL(req.url)
+  const handler = async (req: Request) => {
+    const { pathname, searchParams } = new URL(req.url)
     if (pathname === "/") return redirect("/view/dashboard/")
     const inView = viewRoute(pathname)
     if (inView) {
@@ -333,12 +353,16 @@ async function serve(port: number) {
       return core.handle(req, pathname.slice("/core/".length))
     if (pathname === "/tabtitles") return Response.json(tabTitles.tabs)
     if (pathname === "/status") {
+      const identity = searchParams.has("remote")
+        ? await tailscale.refresh()
+        : tailscale.current
       return Response.json({
         pid: process.pid,
         pages: dashboardBackend.pages,
         views: docBackend.files.pageCount + pageBackend.files.pageCount,
         startedAt,
         rex: rexHealth(),
+        tailscale: identity && { host: identity.host },
       } satisfies Status)
     }
     if (pathname === "/github-markdown.css") return cssResponse(markdownCss)
@@ -366,7 +390,7 @@ async function serve(port: number) {
     const res = await pagesRoutes(req)
     // A copy, since a redirect's headers can't be changed
     const framed = new Response(res.body, res)
-    framed.headers.set("content-security-policy", frameAncestors(port))
+    framed.headers.set("content-security-policy", frameAncestors(port, tailscale.current))
     return framed
   }
 
@@ -374,6 +398,11 @@ async function serve(port: number) {
   console.error(`ah: serving http://127.0.0.1:${port} (pid ${process.pid})`)
   console.error(`ah: serving html pages on http://127.0.0.1:${pagesPort}`)
   setUp()
+  const found = await identity
+  if (found)
+    console.error(
+      `ah: accepting Tailscale Serve requests on https://${found.host}:${port} and :${pagesPort} for ${found.login}`,
+    )
 }
 
 const program = new Command("ah").description(

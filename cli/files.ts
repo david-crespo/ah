@@ -87,7 +87,9 @@ export async function showInServer(
       `ah: not in an agent session or a tab with one; ${whereCommentsGo(opened)}`,
     )
   }
-  return { url: new URL(opened.url, serverUrl(port, "")), views: opened.views }
+  // HTML pages are on the port above the server's
+  const origin = serverUrl(kind === "page" ? port + 1 : port, "")
+  return { url: new URL(opened.url, origin), views: opened.views }
 }
 
 /** Where the server routes a file's comments, for one shown with no agent

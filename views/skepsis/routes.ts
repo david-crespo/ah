@@ -2,15 +2,19 @@
 // the API port: its own API reads the repo's files and sends to agents,
 // which the pages port is there to keep agents' html pages from doing. The
 // id is signed (subjects/id.ts) and holds the diff: the directory, the
-// revisions, and the page whose agent gets the comments (app.ts), so there's no
-// table of diffs to keep. Each diff's app (skepsis's createApp) is made on
+// revisions, and the page whose agent gets the comments, or the agent
+// itself (app.ts), so there's no table of diffs to keep. Each diff's app (skepsis's createApp) is made on
 // the first request for its id and kept among the 16 used last; a forgotten
 // one's page keeps working, since its next request makes it again.
 
+import { isAbsolute } from "node:path"
 import { type App, type AppOptions, createApp } from "@oxide/skepsis"
+import { isRecord, isString } from "../../platform/guards.ts"
 import { redirect } from "../../platform/origin.ts"
+import type { AgentId } from "../../model.ts"
+import { type AgentBinding, parseBinding } from "../../subjects/files/routes.ts"
 import { payloadOf, signedId } from "../../subjects/id.ts"
-import type { DiffSpec } from "./app.ts"
+import { diffArgs, type DiffSpec } from "./app.ts"
 
 /** Apps kept */
 const KEEP = 16
@@ -19,17 +23,21 @@ const notFound = () => new Response("not found", { status: 404 })
 
 export class SkepsisView {
   #send: (spec: DiffSpec, text: string) => Promise<void>
+  #resolve: (binding: AgentBinding) => AgentId | null
   #create: (opts: AppOptions) => Promise<App>
   /** By id, the one used last at the end */
   #apps = new Map<string, Promise<App>>()
 
-  /** `send` takes the comments a diff's Send button sends, and `create`
-   * stands in for skepsis's in tests */
+  /** `send` takes the comments a diff's Send button sends, `resolve` finds
+   * the agent `ah tool diff` binds a diff to, and `create` stands in for
+   * skepsis's in tests */
   constructor(
     send: (spec: DiffSpec, text: string) => Promise<void>,
+    resolve: (binding: AgentBinding) => AgentId | null,
     create: (opts: AppOptions) => Promise<App> = createApp,
   ) {
     this.#send = send
+    this.#resolve = resolve
     this.#create = create
   }
 
@@ -43,6 +51,21 @@ export class SkepsisView {
 
   /** `rest` is the path after /view/skepsis/ */
   async handle(req: Request, rest: string): Promise<Response> {
+    // `ah tool diff`'s: the workspace, the diff, and the agent its comments go to
+    if (rest === "open" && req.method === "POST") {
+      const body: unknown = await req.json().catch(() => null)
+      const binding = isRecord(body) ? parseBinding(body) : null
+      if (!isRecord(body) || !binding || !isString(body.cwd) || !isAbsolute(body.cwd))
+        return new Response("invalid diff request\n", { status: 400 })
+      const diff = diffArgs(body.diff ?? {})
+      if (typeof diff === "string") return new Response(diff, { status: 400 })
+      try {
+        const url = await this.open({ cwd: body.cwd, diff, agent: this.#resolve(binding) })
+        return Response.json({ url })
+      } catch (e) {
+        return new Response((e as Error).message, { status: 502 })
+      }
+    }
     const m = rest.match(/^([^/]+)(\/?)(.*)$/)
     const spec = m && specOf(m[1])
     if (!m || !spec) return notFound()
@@ -72,7 +95,7 @@ export class SkepsisView {
       app = this.#create({
         cwd,
         vcs: "jj",
-        ...("rev" in diff ? { revisions: diff.rev } : diff),
+        ...diff,
         send: (payload) => this.#send(spec, payload.prompt),
         guard: false,
       })

@@ -108,8 +108,7 @@ export function noteApp(openFile: OpenFile): PageApp {
       return await inWorkspace(path, body, async (cwd) => {
         const note = await notePath(cwd, isRecord(body) ? body.file : null, named)
         if (!note) return new Response(`no such note in ${cwd}`, { status: 404 })
-        await openFile(note, agent)
-        return new Response(null, { status: 204 })
+        return await openFile(note, agent, req)
       })
     },
   }

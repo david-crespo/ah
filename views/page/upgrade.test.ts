@@ -1,5 +1,7 @@
+import { readFileSync } from "node:fs"
+import { assetPath } from "../../platform/assets.ts"
 import { expect, test } from "vitest"
-import { pageScripts, retiredScript, retiredStub } from "./upgrade.ts"
+import { pageScripts, retiredScript, retiredStub, workstreamOpener } from "./upgrade.ts"
 
 const page = (src: string) =>
   `<main></main>\n<script type="module" src="${src}"></script>\n<p>/view/html/stack.js in prose</p>`
@@ -33,4 +35,16 @@ test("old paths serve the script with a banner", () => {
   const stub = retiredStub("stack.js", "/view/html/stack.js")
   expect(stub.startsWith('import "/stack.js"\n')).toEqual(true)
   expect(stub).toContain("ah doctor")
+})
+
+test("doctor flags a workstream with the copied fetch handler", () => {
+  const old =
+    "async function openIn(route, body, button) { const res = await fetch(new URL(route, threadUrl), opts) }"
+  expect(workstreamOpener.needs(old)).toBe(true)
+  expect(
+    workstreamOpener.needs(
+      readFileSync(assetPath("skills/ah-workstream/index.html"), "utf8"),
+    ),
+  ).toBe(false)
+  expect(workstreamOpener.needs("await fetch(new URL(route, threadUrl), opts)")).toBe(false)
 })

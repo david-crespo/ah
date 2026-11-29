@@ -43,6 +43,12 @@ node .claude/notes/2026-11-05-authz-workstream/gen.ts
 ah tool page .claude/notes/2026-11-05-authz-workstream/index.html
 ```
 
+When the user is on their phone, add `--remote` to print the Tailscale HTTPS
+URL without opening a window on the Mac and send them that URL; the page's
+diff stats and note buttons then navigate the same tab. If stderr also shows
+`tailscale serve` commands, give those to the user. Don't run them yourself,
+since they change what the machine exposes.
+
 The generator takes the page's directory as an argument, by default its own.
 It writes `data.json` and `workspaces.json`. The second lists the items'
 workspaces, so the page can open diffs in workspaces of other repos (see

@@ -18,29 +18,50 @@ import { parseAddress, parseAgentRef } from "../../platform/session.ts"
 import type { Address, AgentId, AgentRef } from "../../model.ts"
 import { pathOf } from "../id.ts"
 import { threadRoute } from "../thread/routes.ts"
-import type { Files, Live } from "./files.ts"
+import type { AgentDirectory, Files, Live } from "./files.ts"
 
-/** What the CLI sends to show a file: the agent it runs in (`agent`), or
+/** Who the CLI binds what it shows to: the agent it runs in (`agent`), or
  * the agent's id (`agentId`) for one picked from a shell's tab, and where
  * that agent can be reached */
-export interface ShowRequest {
-  path: string
+export interface AgentBinding {
   address: Address | null
   agent?: AgentRef | null
   agentId?: AgentId | null
+}
+
+/** What the CLI sends to show a file */
+export interface ShowRequest extends AgentBinding {
+  path: string
+}
+
+/** The binding in a request from the CLI, or null if it's malformed */
+export function parseBinding(value: Record<string, unknown>): AgentBinding | null {
+  const agent = value.agent == null ? null : parseAgentRef(value.agent)
+  if (value.agent != null && !agent) return null
+  const agentId = value.agentId == null ? null : value.agentId
+  if (agentId !== null && !isString(agentId)) return null
+  if (value.address === null) return { address: null, agent, agentId }
+  const address = parseAddress(value.address)
+  return address && { address, agent, agentId }
+}
+
+/** The agent `binding` names, if the directory knows it, noted as reachable
+ * at the binding's address */
+export function resolveBinding(
+  directory: AgentDirectory,
+  { address, agent, agentId }: AgentBinding,
+): AgentId | null {
+  const id = agentId ?? (agent && directory.agentId(agent)) ?? null
+  if (id) directory.bind(id, address)
+  return id
 }
 
 function parseShowRequest(value: unknown): ShowRequest | null {
   if (!isRecord(value)) return null
   const { path } = value
   if (typeof path !== "string" || !isAbsolute(path)) return null
-  const agent = value.agent == null ? null : parseAgentRef(value.agent)
-  if (value.agent != null && !agent) return null
-  const agentId = value.agentId == null ? null : value.agentId
-  if (agentId !== null && !isString(agentId)) return null
-  if (value.address === null) return { path, address: null, agent, agentId }
-  const address = parseAddress(value.address)
-  return address && { path, address, agent, agentId }
+  const binding = parseBinding(value)
+  return binding && { path, ...binding }
 }
 
 export interface FileRouteOptions {
@@ -74,14 +95,9 @@ export async function fileRoutes<L extends Live>(
   if (rest === "files" && req.method === "POST") {
     const request = parseShowRequest(await req.json().catch(() => null))
     if (!request) return new Response("invalid show request\n", { status: 400 })
-    const { path, address, agent, agentId } = request
-    const bad = await fileAt(path)
+    const bad = await fileAt(request.path)
     if (bad) return bad
-    const info = await files.bind(
-      path,
-      address,
-      agentId ?? (agent && files.agentId(agent)) ?? null,
-    )
+    const info = await files.bind(request.path, resolveBinding(files.directory, request))
     shown?.()
     return Response.json(info)
   }

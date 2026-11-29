@@ -14,7 +14,8 @@ import { basename, dirname, join, relative } from "node:path"
 import { Command, Option } from "@commander-js/extra-typings"
 import { fileKind } from "../model.ts"
 import { rootFinder } from "../core/workspace.ts"
-import { die, pickOne, portOption } from "./shared.ts"
+import { callServer, die, ensureStarted, pickOne, portOption, serverUrl } from "./shared.ts"
+import { pickAgentNear } from "./agents.ts"
 import {
   absolute,
   newPathOrDie,
@@ -27,6 +28,9 @@ import { tracker } from "./tracker.ts"
 import { showUrl } from "../platform/window.ts"
 import { focusHere } from "../platform/focus.ts"
 import { openFloat } from "../platform/rex.ts"
+import { currentAddress, currentAgent } from "../platform/session.ts"
+import type { Status } from "../platform/server.ts"
+import { tailscaleServeHints } from "../platform/tailscale.ts"
 import { mergeDisk } from "../views/doc/merge.ts"
 import { docFormat } from "../views/doc/doc.ts"
 import { STACK_FILE } from "../views/stack/data.ts"
@@ -113,15 +117,41 @@ async function pickStack(): Promise<string> {
  * `ah message send`. */
 const isUrl = (arg: string) => /^https?:\/\//i.test(arg) && URL.canParse(arg)
 
+/** Print the server's Tailscale Serve HTTPS URL for `url`, and print
+ * `tailscale serve` commands on stderr for any unmapped port (`port` or
+ * `port + 1`): pages on each port link to the other */
+async function printRemoteUrl(url: URL, port: number) {
+  const host = (await callServer<Status>(serverUrl(port, "status?remote"))).tailscale?.host
+  if (!host)
+    die(
+      "ah: the ah server has no Tailscale identity (Tailscale isn't connected, or tailscale isn't on the server's PATH); if Tailscale just connected, retry in 30 seconds",
+    )
+  // The pages port is the one above the API port
+  const hints = await tailscaleServeHints([port, port + 1], host)
+  if (hints.length)
+    console.error(
+      `ah: not served on Tailscale yet; run:\n${hints.map((h) => `  ${h}`).join("\n")}`,
+    )
+  const remote = new URL(url.href)
+  remote.protocol = "https:"
+  remote.hostname = host
+  console.log(remote.href)
+}
+
 /** Show a file in its tool's page, bound to this agent */
 async function openFile(
   path: string,
   place: "window" | "tab",
   port: number,
   params: Record<string, string> = {},
+  remote = false,
 ) {
   const { url, views } = await showInServer(fileKind(path), port, path)
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value)
+  if (remote) {
+    url.searchParams.set("in", "tab")
+    return await printRemoteUrl(url, port)
+  }
   await showPage(place, url, path, views)
   console.log(url.href)
 }
@@ -163,12 +193,14 @@ doc
     "--diff-from [revset]",
     "Show the file's changes since a jj revision, by default the working copy's parent, @-. ⌘D on the page does the same, and B picks the revision.",
   )
+  .option("--remote", "Print the Tailscale HTTPS URL without opening a window")
   .addOption(portOption())
-  .action(async (file, { in: place, editor, chat, diffFrom, port }) => {
+  .action(async (file, { in: place, editor, chat, diffFrom, remote, port }) => {
     if (!file) return doc.help()
     const path = openablePathOrDie(file)
     if (fileKind(path) === "page") die(`ah tool doc: ${file} is HTML; use ah tool page`)
     const glow = place === "split" || place === "float" || place === "here"
+    if (remote && glow) die(`ah tool doc --remote: cannot be used with --in ${place}`)
     if (glow && docFormat(path) === "asciidoc") {
       die(`ah tool doc --in ${place}: glow only shows markdown`)
     }
@@ -208,11 +240,17 @@ doc
       })
     }
     if (place === "here") return await runInherited("glow", ["--tui", path])
-    await openFile(path, place, port, {
-      ...(!editor && { editor: "off" }),
-      ...(!chat && { chat: "off" }),
-      ...(diffFrom !== undefined && { "diff-from": diffFrom === true ? "" : diffFrom }),
-    })
+    await openFile(
+      path,
+      place,
+      port,
+      {
+        ...(!editor && { editor: "off" }),
+        ...(!chat && { chat: "off" }),
+        ...(diffFrom !== undefined && { "diff-from": diffFrom === true ? "" : diffFrom }),
+      },
+      remote,
+    )
   })
 
 doc
@@ -251,9 +289,11 @@ const page = new Command("page")
     "--name <name>",
     "A URL's window: what the Dock calls it (default: the URL's hostname). Each name makes a copy of the window app, so keep it stable.",
   )
+  .option("--remote", "Print the Tailscale HTTPS URL without opening a window")
   .addOption(portOption())
-  .action(async (file, { in: place, chat, name, port }) => {
+  .action(async (file, { in: place, chat, name, remote, port }) => {
     if (isUrl(file)) {
+      if (remote) die("ah tool page --remote: only for local HTML files served by ah")
       const dockName = name ?? new URL(file).hostname
       await showUrl(place, file, {
         name: dockName,
@@ -266,7 +306,7 @@ const page = new Command("page")
       die("ah tool page --name: URLs only; a file's window is named after it")
     const path = openablePathOrDie(file)
     if (fileKind(path) !== "page") die(`ah tool page: ${file} isn't HTML; use ah tool doc`)
-    await openFile(path, place, port, chat ? {} : { chat: "off" })
+    await openFile(path, place, port, chat ? {} : { chat: "off" }, remote)
   })
 
 const stack = new Command("stack")
@@ -276,8 +316,9 @@ const stack = new Command("stack")
   )
   .argument("[file]", "The stack's index.html; omit it to open one found in this workspace")
   .option("--title <title>", "A new stack's title")
+  .option("--remote", "Print the Tailscale HTTPS URL without opening a window")
   .addOption(portOption())
-  .action(async (file, { title, port }) => {
+  .action(async (file, { title, remote, port }) => {
     if (!file) {
       if (title)
         die("ah tool stack: a new stack needs a path: ah tool stack <file> --title")
@@ -285,7 +326,7 @@ const stack = new Command("stack")
     } else {
       ensureApp("stack", file, title, stackPage, [STACK_FILE, stackJson])
     }
-    await openFile(openablePathOrDie(file), "window", port)
+    await openFile(openablePathOrDie(file), "window", port, {}, remote)
   })
 
 const home = new Command("home")
@@ -295,15 +336,57 @@ const home = new Command("home")
   )
   .argument("<file>")
   .option("--title <title>", "A new home page's title")
+  .option("--remote", "Print the Tailscale HTTPS URL without opening a window")
   .addOption(portOption())
-  .action(async (file, { title, port }) => {
+  .action(async (file, { title, remote, port }) => {
     ensureApp("home", file, title, homePage, [HOME_FILE, homeJson])
-    await openFile(openablePathOrDie(file), "window", port)
+    await openFile(openablePathOrDie(file), "window", port, {}, remote)
+  })
+
+const diff = new Command("diff")
+  .summary("A jj diff review in skepsis")
+  .description(
+    "Open a jj diff in skepsis, hosted in ah's server, with Send comments going to this agent session (or an agent in this Rex tab). Defaults to the fork point from trunk to @. Pass --remote to print a Tailscale HTTPS URL without opening a window.",
+  )
+  .option("-r, --rev <revset>", "Revision or revset to diff")
+  .option("-f, --from <rev>", "Start revision for a range diff")
+  .option("-t, --to <rev>", "End revision for a range diff")
+  .option("--interdiff", "Show jj interdiff between --from and --to")
+  .addOption(
+    new Option(
+      "--in <place>",
+      "window: a window of its own, with its own Dock tile; tab: the default browser",
+    )
+      .choices(["window", "tab"] as const)
+      .default("window" as const),
+  )
+  .option("--remote", "Print the Tailscale HTTPS URL without opening a window")
+  .addOption(portOption())
+  .action(async ({ rev, from, to, interdiff, in: place, remote, port }) => {
+    const cwd = rootFinder()(realpathSync(process.cwd())) ?? realpathSync(process.cwd())
+    const address = currentAddress()
+    await ensureStarted(port)
+    const agentId = address ? null : await pickAgentNear(port)
+    const { url: path } = await callServer<{ url: string }>(
+      serverUrl(port, "view/skepsis/open"),
+      {
+        body: {
+          cwd,
+          diff: { rev, from, to, interdiff },
+          address,
+          ...(address ? { agent: currentAgent(address) } : { agentId }),
+        },
+      },
+    )
+    const url = new URL(path, serverUrl(port, ""))
+    if (remote) return await printRemoteUrl(url, port)
+    await showUrl(place, url.href, { name: "skepsis", badge: "S", color: "#475569" }, true)
+    console.log(url.href)
   })
 
 export const tool = new Command("tool")
   .summary(
-    "Open one of ah's tools: a doc, a page, a tracker, a stack, a home page, or the dashboard",
+    "Open one of ah's tools: a doc, a page, a diff, a tracker, a stack, a home page, or the dashboard",
   )
   .description(
     "ah's tools, each a page whose comments and buttons talk back to agent sessions",
@@ -311,4 +394,5 @@ export const tool = new Command("tool")
   .action(function () {
     this.help()
   })
-for (const command of [doc, page, tracker, stack, home, dashboard]) tool.addCommand(command)
+for (const command of [doc, page, diff, tracker, stack, home, dashboard])
+  tool.addCommand(command)
