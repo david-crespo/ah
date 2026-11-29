@@ -86,6 +86,11 @@ a doc page bound to the same agent, starting it with just the title if it
 doesn't exist. Comments on it come to you as the ah-doc skill describes.
 Later pushes send the file's changes to GitHub.
 
+When a body mentions another PR in the stack that hasn't been opened yet,
+say it in plain words, such as "the next PR in the stack" or "the PR below
+this one", not a placeholder like `[golden PR]` meant to be filled in with a
+number later.
+
 A commit's summary on the page is its description's body, under the title
 line. Write it when you make the commit (`jj describe`). After squashing,
 splitting, or moving changes between commits, reread each changed commit's
