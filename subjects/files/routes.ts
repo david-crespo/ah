@@ -13,6 +13,7 @@
 import { stat } from "node:fs/promises"
 import { isAbsolute } from "node:path"
 import { isRecord, isString } from "../../platform/guards.ts"
+import { redirect } from "../../platform/origin.ts"
 import { parseAddress, parseAgentRef } from "../../platform/session.ts"
 import type { Address, AgentId, AgentRef } from "../../model.ts"
 import { pathOf } from "../id.ts"
@@ -115,6 +116,6 @@ export async function fileRoutes<L extends Live>(
   // Gone since the URL was given out
   if (await fileAt(path)) return new Response("no such file\n", { status: 404 })
   // The page's URLs are relative to its directory
-  if (!slash) return Response.redirect(new URL(files.info(path).url, req.url), 302)
+  if (!slash) return redirect(`/view/${files.type.kind}/${id}/`)
   return await page(req, path, id, sub)
 }

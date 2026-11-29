@@ -36,7 +36,7 @@ setUpFind(content)
 /** A WebSocket URL relative to the file's page */
 function wsUrl(path: string): string {
   const url = new URL(path, location.href)
-  url.protocol = "ws:"
+  url.protocol = url.protocol.replace("http", "ws")
   return url.href
 }
 

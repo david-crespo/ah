@@ -78,6 +78,14 @@ describe("the API and pages ports", () => {
     )
   })
 
+  test("a page's URL without its slash redirects to a path, on either port", async () => {
+    const { id } = await open("report.html")
+    for (const res of [await pages(id), await api(id)]) {
+      expect(res.status).toEqual(302)
+      expect(res.headers.get("location")).toEqual(`/view/page/${id}/`)
+    }
+  })
+
   test("next to a page, only web files outside dot directories", async () => {
     const { id } = await open("report.html")
     await mkdir(join(dir, ".git"))

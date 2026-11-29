@@ -55,7 +55,7 @@ import { boxCss } from "./views/dashboard/box.ts"
 import { die, portOption } from "./cli/shared.ts"
 import { installProblems } from "./platform/install_check.ts"
 import { scrubSessionEnv } from "./platform/session.ts"
-import { frameAncestors, gateHeaders, requestGate } from "./platform/origin.ts"
+import { frameAncestors, gateHeaders, redirect, requestGate } from "./platform/origin.ts"
 import { themeCss } from "./views/theme.ts"
 import { type AgentId, type FileKind, fileKind, type RexState } from "./model.ts"
 import { showPage, windows } from "./cli/files.ts"
@@ -322,12 +322,11 @@ async function serve(port: number) {
 
   const handler = (req: Request) => {
     const { pathname } = new URL(req.url)
-    if (pathname === "/")
-      return Response.redirect(new URL("/view/dashboard/", req.url), 302)
+    if (pathname === "/") return redirect("/view/dashboard/")
     const inView = viewRoute(pathname)
     if (inView) {
       const { name, view, rest } = inView
-      if (!rest) return Response.redirect(new URL(`/view/${name}/`, req.url), 302)
+      if (!rest) return redirect(`/view/${name}/`)
       return view.handle(req, rest.slice(1))
     }
     if (pathname.startsWith("/core/"))

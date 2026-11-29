@@ -31,6 +31,7 @@ import type { TrackerStatus } from "../../model.ts"
 import type { Trackers } from "../../core/trackers.ts"
 import type { Upgrades } from "../../core/upgrades.ts"
 import { ClientBundles } from "../../platform/bundle.ts"
+import { redirect } from "../../platform/origin.ts"
 import { plainlyUnder } from "../../platform/paths.ts"
 import { chatStylesheet, selectionPopover } from "../thread/page.ts"
 import { threadRoute } from "../../subjects/thread/routes.ts"
@@ -156,7 +157,7 @@ export class PageBackend {
     if (!m || !path || !(await isFile(path))) return notFound()
     const [, id, slash, sub] = m
     // The page's URLs are relative to its directory
-    if (!slash) return Response.redirect(new URL(`/view/page/${id}/`, req.url), 302)
+    if (!slash) return redirect(`/view/page/${id}/`)
     return await this.#page(req, path, id, sub)
   }
 

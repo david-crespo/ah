@@ -151,7 +151,7 @@ export class AhMarkdown extends HTMLElement {
   #connect() {
     if (this.#ws || this.#closed) return
     const url = new URL("doc", this.base)
-    url.protocol = "ws:"
+    url.protocol = url.protocol.replace("http", "ws")
     // Where this view is, for `ah window ls`: the dashboard marks its
     // elements, and `ah tool doc` the page's URL
     const where = this.getAttribute("in") ?? new URLSearchParams(location.search).get("in")

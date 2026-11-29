@@ -70,7 +70,7 @@ let closed = false
 let opened = false
 function connect() {
   const url = new URL("socket", threadUrl)
-  url.protocol = "ws:"
+  url.protocol = url.protocol.replace("http", "ws")
   // Where this page is, for `ah window ls`: the dashboard's frames and
   // `ah tool page` say in their URL
   const where = new URLSearchParams(location.search).get("in")
