@@ -67,7 +67,7 @@ ${chat ? chatStylesheet : ""}
 <style>
   body { margin: 0; background-color: #ffffff; }
   @media (prefers-color-scheme: dark) { body { background-color: #0d1117; } }
-  #layout { display: grid; grid-template-columns: 1fr; }
+  #layout { display: grid; grid-template-columns: minmax(0, 1fr); }
   body.editor-shown #layout { grid-template-columns: minmax(0, 45%) minmax(0, 1fr); }
   #editor-pane {
     position: sticky;
@@ -352,6 +352,14 @@ ${chat ? chatStylesheet : ""}
     background: light-dark(#f6f8fa, #0d1117);
     font: 12px ui-monospace, SFMono-Regular, Menlo, monospace;
     white-space: nowrap;
+  }
+  @media (max-width: 640px) {
+    .markdown-body { padding: 20px 16px; }
+    #diff-bar { padding: 0 16px; gap: 8px; }
+    #editor-toggle { display: none; }
+  }
+  @media (pointer: coarse) {
+    #base-picker input, #find input { font-size: 16px; }
   }
 </style>
 </head>

@@ -67,13 +67,46 @@ export function setUpSelectionComments(
 
   let captured: Captured | null = null
   let selectionSending = false
+  let interactingWithPopover = false
+  let selectionTimer: ReturnType<typeof setTimeout> | undefined
+  let lastPointerType = window.matchMedia?.("(pointer: coarse)").matches ? "touch" : "mouse"
+
+  // Whether a selection change leaves the popover alone: a comment is on its
+  // way, or the user is in the popover
+  const busy = () =>
+    selectionSending || interactingWithPopover || popover.contains(document.activeElement)
+
+  // Keep the captured selection visible while the popover has focus, which
+  // clears the native one
+  function highlight() {
+    if (captured) CSS.highlights.set("pending-comment", new Highlight(captured.range))
+  }
 
   function hidePopover() {
+    clearTimeout(selectionTimer)
     popover.style.display = "none"
     commentText.value = ""
     captured = null
     CSS.highlights.delete("pending-comment")
     conversation.suspendToasts(false)
+  }
+
+  // The popover goes under the selection. A mouse selection's has the comment
+  // box focused. A touch selection's takes focus only when tapped, since
+  // focusing it would end the selection, and sits lower, leaving room for
+  // the system's Copy menu when that's under the selection too.
+  function showPopover(cap: Captured, { touch }: { touch: boolean }) {
+    captured = cap
+    popover.style.display = "flex"
+    conversation.suspendToasts(true)
+    // Shift left when the selection is too close to the viewport's right edge.
+    const maxLeft = document.documentElement.clientWidth - popover.offsetWidth - 8
+    const left = Math.max(8, Math.min(cap.rect.left, maxLeft))
+    popover.style.left = window.scrollX + left + "px"
+    popover.style.top = window.scrollY + cap.rect.bottom + (touch ? 56 : 8) + "px"
+    if (touch) return
+    highlight()
+    focusWhenRendered(commentText)
   }
 
   // Focusing the comment box clears the browser's native Selection, though the
@@ -84,6 +117,65 @@ export function setUpSelectionComments(
     const selection = window.getSelection()
     selection?.removeAllRanges()
     selection?.addRange(captured.range.cloneRange())
+  })
+
+  // Track pointer type so desktop drags still wait for mouseup while touch
+  // selections use selectionchange without stealing focus from handles.
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      lastPointerType = e.pointerType
+      if (
+        !popover.contains(e.target as Node) &&
+        !conversation.element.contains(e.target as Node) &&
+        popover.contains(document.activeElement)
+      ) {
+        hidePopover()
+      }
+    },
+    true,
+  )
+
+  // On touch, tapping into the popover clears the native selection; keep the
+  // captured range and paint the highlight so selectionchange doesn't dismiss it.
+  popover.addEventListener("pointerdown", () => {
+    interactingWithPopover = true
+    highlight()
+  })
+  const finishPopoverPointer = () => {
+    interactingWithPopover = false
+  }
+  window.addEventListener("pointerup", finishPopoverPointer)
+  window.addEventListener("pointercancel", finishPopoverPointer)
+  popover.addEventListener("focusin", highlight)
+
+  // A touch selection: the popover waits until the finger is up and the
+  // selection has stopped changing, and goes away while it's being changed.
+  // Dragging a selection handle tells the page a touch started and never
+  // that it ended, so a selection that has been still for a second counts
+  // as let go.
+  let touching = false
+  const settle = (ms: number, letGo = false) => {
+    clearTimeout(selectionTimer)
+    selectionTimer = setTimeout(() => {
+      if (busy()) return
+      if (touching && !letGo) return settle(600, true)
+      touching = false
+      const cap = captureSelection()
+      if (cap) showPopover(cap, { touch: true })
+      else if (captured) hidePopover()
+    }, ms)
+  }
+  document.addEventListener("touchstart", () => (touching = true), { passive: true })
+  for (const type of ["touchend", "touchcancel"])
+    document.addEventListener(type, (e) => {
+      touching = (e as TouchEvent).touches.length > 0
+      if (!touching && lastPointerType !== "mouse" && !busy()) settle(150)
+    })
+  document.addEventListener("selectionchange", () => {
+    if (lastPointerType === "mouse" || busy()) return
+    if (captured) hidePopover()
+    settle(400)
   })
 
   document.addEventListener("mouseup", (e) => {
@@ -98,17 +190,7 @@ export function setUpSelectionComments(
       hidePopover()
       return
     }
-    captured = cap
-    // Keep the selection visible while the textarea has focus.
-    CSS.highlights.set("pending-comment", new Highlight(cap.range))
-    popover.style.display = "flex"
-    conversation.suspendToasts(true)
-    // Shift left when the selection is too close to the viewport's right edge.
-    const maxLeft = document.documentElement.clientWidth - popover.offsetWidth - 8
-    const left = Math.max(8, Math.min(cap.rect.left, maxLeft))
-    popover.style.left = window.scrollX + left + "px"
-    popover.style.top = window.scrollY + cap.rect.bottom + 8 + "px"
-    focusWhenRendered(commentText)
+    showPopover(cap, { touch: false })
   })
 
   async function submit(kind: "comment" | "dellm") {

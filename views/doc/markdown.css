@@ -637,4 +637,14 @@ ah-markdown {
       color: #79c0ff;
     }
   }
+  @media (max-width: 640px) {
+    .diff-added::before,
+    .diff-removed::before,
+    .diff-moved::before {
+      left: calc(-10px - var(--diff-indent, 0px));
+    }
+    .markdown-body :not(pre) > code {
+      overflow-wrap: anywhere;
+    }
+  }
 }

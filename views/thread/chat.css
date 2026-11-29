@@ -10,7 +10,7 @@
      put when it opens */
   position: fixed;
   right: 16px;
-  bottom: 16px;
+  bottom: max(16px, env(safe-area-inset-bottom));
   padding: 0 4px 4px;
   width: min(380px, calc(100vw - 40px));
   max-height: calc(100dvh - 56px);
@@ -693,6 +693,19 @@
 /* A page whose text isn't the user's to rewrite turns de-LLM off */
 html[data-ah-no-dellm] #popover #dellm {
   display: none;
+}
+@media (pointer: coarse) {
+  #conversation textarea,
+  #popover textarea {
+    font-size: 16px;
+  }
+  #popover .hint {
+    display: none;
+  }
+  #popover button {
+    padding: 8px 14px;
+    font-size: 14px;
+  }
 }
 #popover #dellm:hover {
   color: #1f2328;
