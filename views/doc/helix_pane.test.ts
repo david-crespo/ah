@@ -98,11 +98,13 @@ describe.skipIf(!hx)(
 
     const disk = (...texts: string[]) => fileWith(file, ...texts)
 
-    /** The text in Helix's buffer, piped out to a file */
+    /** The text in Helix's buffer, piped out to a file. Paths are typed
+     * relative to `dir`, which hx runs in: the prompt lists a path's
+     * directory again at each key, and the temp directory can be large. */
     async function buffer() {
       const out = join(dir, "buffer")
       await rm(out, { force: true })
-      socket.type(`%:pipe-to cat > ${out}\r`)
+      socket.type("%:pipe-to cat > buffer\r")
       for (let i = 0; i < 50; i++) {
         const text = await readFile(out, "utf8").catch(() => null)
         if (text) return text
@@ -193,7 +195,7 @@ describe.skipIf(!hx)(
       const path = join(dir, name)
       const text = "alpha one\nbeta two\ngamma three\ndelta four\n"
       await writeFile(path, text)
-      socket.type(`:open ${path}\r`)
+      socket.type(`:open ${basename(path)}\r`)
       expect(await buffer()).toBe(text)
       socket.type("/beta\r")
       await sleep(200)
@@ -222,7 +224,7 @@ describe.skipIf(!hx)(
     test("leaves a file that isn't UTF-8 to the user", async () => {
       const path = join(dir, "latin1.txt")
       await writeFile(path, Buffer.from("caf\xe9 one\ntwo\n", "latin1"))
-      socket.type(`:open ${path}\r`)
+      socket.type(`:open ${basename(path)}\r`)
       expect(await buffer()).toBe("café one\ntwo\n")
       socket.type("ggibig ")
       await sleep(200)
