@@ -357,7 +357,8 @@ main .gh-checks.pass {
   color: var(--add);
 }
 main .gh-checks.fail {
-  color: var(--del);
+  /* Redder than --del in dark mode, which is too close to --warn in a dot */
+  color: light-dark(#cf222e, #f85149);
 }
 main .gh-checks.pending {
   color: var(--warn);
