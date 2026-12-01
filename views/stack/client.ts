@@ -30,6 +30,15 @@
 // window, as in a browser tab, there's no sheet to confirm in, so the
 // buttons say so.
 //
+// By a PR's tip, when that's a change ID, is its branch, once jjack has
+// said: an open PR's head, or the one a push would open it from. A bookmark
+// tip goes without, since the bookmark is the branch's name. A new PR whose tip is a change ID gets
+// a branch named for its title, often long, so that one is underlined, with
+// a Name branch button by it. That opens a field the server drafts a short
+// name for (message.ts), which the user can change. Creating the bookmark
+// has the server put it on the tip's change and make it the PR's tip in the
+// stack file (jjack.ts). It's local and undone with jj, so there's no sheet.
+//
 // The stack is read again, without a reload, when the server says its data
 // changed: on every jj operation, and when the stack file or a body is
 // saved. Which sections are open is kept across reloads and redraws, and
@@ -45,12 +54,28 @@ import type { GithubPr, GithubPrs } from "./github.ts"
 import type { Command } from "./jjack.ts"
 import { escapeHtml } from "../escape.ts"
 import { openPage } from "../page/open.ts"
-import { arrangeRows, CHECK_ICON, COPY_ICON, formatMessage, isCollapsed } from "./layout.ts"
+import {
+  arrangeRows,
+  CHECK_ICON,
+  COPY_ICON,
+  formatMessage,
+  isCollapsed,
+  nameable,
+  tipAndBranch,
+} from "./layout.ts"
 
 const threadUrl = (() => {
   const script = document.querySelector<HTMLScriptElement>("script[data-ah-thread]")
   return script?.dataset.ahThread ? new URL(script.dataset.ahThread, location.href) : null
 })()
+
+/** POST `body` to the page's route `path` */
+const post = (path: string, body: unknown) =>
+  fetch(new URL(path, threadUrl!), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  })
 
 const main = document.querySelector("main")!
 /** The page's own title, for a stack file with none */
@@ -353,11 +378,7 @@ async function askDraft(from: string, key: string) {
   drafts.set(from, null)
   let message = ""
   try {
-    const res = await fetch(new URL("push-message", threadUrl!), {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ tip: key === ALL ? null : key }),
-    })
+    const res = await post("push-message", { tip: key === ALL ? null : key })
     if (res.ok) message = ((await res.json()) as { message: string }).message
   } catch {
     // The field stays blank, so jjack picks the message
@@ -396,13 +417,49 @@ function commitList(commits: Commit[], unpushed = 0, bar = ""): string {
 // Lucide's chevron-right, turned down when the card is open
 const CHEVRON = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>`
 
-/** What submit would do for `pr` that its buttons and bar don't say */
+/** A PR's Name branch field while it's open, by the PR's tip: what's in it,
+ * whether its draft is still coming, whether the bookmark is being created,
+ * and why the server refused the last name */
+type Naming = { value: string; drafting: boolean; busy: boolean; error: string }
+const naming = new Map<string, Naming>()
+/** Before the tip, the field's data-for, which a redraw keeps the focus in */
+const NAME = "name:"
+
+/** The PR's tip and branch, with the Name branch button or field when the
+ * branch is named for the title */
+const tipLine = (pr: Pr) =>
+  // The branch named for the title is left out while the field is open,
+  // since the field is there to replace it
+  tipAndBranch(pr, naming.has(pr.tip) ? undefined : statusOf(pr.tip)?.branch) +
+  (nameable(pr) ? nameField(pr.tip) : "")
+
+/** The Name branch button, or once clicked, its field and buttons. Only
+ * Cancel works until the draft comes. */
+function nameField(tip: string): string {
+  const state = naming.get(tip)
+  const key = escapeHtml(tip)
+  if (!state)
+    return `<button type="button" class="body-button" data-name-branch="${key}" title="Name this PR's branch with a bookmark on its tip">${PENCIL} Name branch</button>`
+  const busy = state.busy ? " disabled" : ""
+  const off = state.drafting || state.busy ? " disabled" : ""
+  const spinner = state.drafting ? `<span class="spinner" aria-hidden="true"></span>` : ""
+  return `<input type="text" class="branch-name mono" data-for="${escapeHtml(NAME + tip)}" value="${escapeHtml(state.value)}" placeholder="${state.drafting ? "Drafting…" : "branch-name"}" aria-label="Bookmark name for this PR's branch"${off}>${spinner}<button type="button" class="body-button" data-create-bookmark="${key}" title="Create the bookmark on this PR's tip and make it the tip in stack.json"${off}>${state.busy ? "Creating…" : "Create bookmark"}</button><button type="button" class="body-button" data-cancel-name="${key}"${busy}>Cancel</button>`
+}
+
+/** Why the server refused the last name for the PR with `tip` */
+const namingError = (tip: string) => {
+  const error = naming.get(tip)?.error
+  return error ? `<pre class="problem">${formatMessage(error)}</pre>` : ""
+}
+
+/** What submit would do for `pr` that its buttons and bar don't say. A title
+ * or body it would leave as edited on GitHub goes unsaid, since nothing
+ * changes. */
 function plannedNote(pr: Pr): string {
   const entry = statusOf(pr.tip)
   const rest = (entry?.actions ?? [])
     .filter((a) => a.kind !== "push" && a.kind !== "open")
-    .map((a) => a.text)
-  if (entry?.keptFromGithub) rest.push(`keep the ${entry.keptFromGithub} edited on GitHub`)
+    .map((a) => (a.kind === "update_text" ? `${a.text} on GitHub` : a.text))
   return rest.length ? note(`jjack submit will ${rest.join(", ")}`, "warn") : ""
 }
 
@@ -448,8 +505,8 @@ function prCard(pr: Pr, gh: GithubPr | undefined): string {
           `jjack land stack.json --upto ${pr.tip}: squash-merge this PR and the ones below it, then sync the stack`,
         )
       : ""
-  const meta = `<div class="pr-meta">${gh ? githubLead(gh) : ""}${body}${fresh}${land}<span class="mono">${escapeHtml(pr.tip)}</span>${merged}${stack}${plannedNote(pr)}</div>
-    ${problems(pr.tip)}${runResult(pr.tip)}`
+  const meta = `<div class="pr-meta">${gh ? githubLead(gh) : ""}${body}${fresh}${land}${tipLine(pr)}${merged}${stack}${plannedNote(pr)}</div>
+    ${problems(pr.tip)}${namingError(pr.tip)}${runResult(pr.tip)}`
   const bar = pushBar(pr)
   // Folded, the bar for its commits still to push stands in for them
   if (collapsed)
@@ -719,14 +776,10 @@ main.addEventListener("click", async (e) => {
   redraw()
   let result: RunResult | null
   try {
-    const res = await fetch(new URL("jjack", threadUrl), {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        command,
-        tip: key === ALL ? null : key,
-        message: message.trim(),
-      }),
+    const res = await post("jjack", {
+      command,
+      tip: key === ALL ? null : key,
+      message: message.trim(),
     })
     if (res.ok) {
       const { done, output }: { done: boolean; output: string } = await res.json()
@@ -741,13 +794,83 @@ main.addEventListener("click", async (e) => {
   void loadRemote()
 })
 
-// A message field: what's typed is kept for redraws, and Enter pushes
+/** Open the Name branch field for the PR with `tip`, disabled until the
+ * server's draft comes, then fill it in for the user to change or accept */
+async function startNaming(tip: string) {
+  const state: Naming = { value: "", drafting: true, busy: false, error: "" }
+  naming.set(tip, state)
+  redraw()
+  let name = ""
+  try {
+    const res = await post("branch-name", { tip })
+    if (res.ok) name = ((await res.json()) as { name: string }).name
+  } catch {
+    // The field stays empty, for the user to fill in
+  }
+  state.drafting = false
+  state.value = name
+  if (naming.get(tip) !== state) return
+  redraw()
+  const field = main.querySelector<HTMLInputElement>(
+    `input[data-for="${CSS.escape(NAME + tip)}"]`,
+  )
+  field?.focus()
+  field?.setSelectionRange(name.length, name.length)
+}
+
+/** Have the server create the bookmark in `tip`'s field and make it the
+ * PR's tip. Once it has, the field stays busy until the stack comes back
+ * with the new tip, whose row has no field. */
+async function createBookmark(tip: string) {
+  const state = naming.get(tip)
+  if (!state || state.busy || !state.value.trim()) return
+  state.busy = true
+  state.error = ""
+  redraw()
+  try {
+    const res = await post("name-branch", { tip, name: state.value })
+    if (res.ok) return void load()
+    state.error = (await res.text()) || `${res.status}`
+  } catch (e) {
+    state.error = String(e)
+  }
+  state.busy = false
+  redraw()
+}
+
+// A PR's Name branch button, and its field's buttons
+main.addEventListener("click", (e) => {
+  const button = (e.target as Element).closest<HTMLButtonElement>("button")
+  const { nameBranch, createBookmark: create, cancelName } = button?.dataset ?? {}
+  if (nameBranch !== undefined) void startNaming(nameBranch)
+  else if (create !== undefined) void createBookmark(create)
+  else if (cancelName !== undefined) {
+    naming.delete(cancelName)
+    redraw()
+  }
+})
+
+// A message field: what's typed is kept for redraws, and Enter pushes. A
+// Name branch field: the same, and Enter creates the bookmark and Escape
+// closes it.
 main.addEventListener("input", (e) => {
   const input = e.target as HTMLInputElement
   if (input.dataset.message !== undefined) typed.set(input.dataset.message, input.value)
+  const key = input.dataset.for
+  const state = key?.startsWith(NAME) && naming.get(key.slice(NAME.length))
+  if (state) state.value = input.value
 })
 main.addEventListener("keydown", (e) => {
   const key = e.target instanceof HTMLInputElement ? e.target.dataset.for : undefined
+  if (key?.startsWith(NAME)) {
+    const tip = key.slice(NAME.length)
+    if (e.key === "Enter") void createBookmark(tip)
+    else if (e.key === "Escape") {
+      naming.delete(tip)
+      redraw()
+    }
+    return
+  }
   if (e.key !== "Enter" || key === undefined) return
   main
     .querySelector<HTMLButtonElement>(
@@ -786,7 +909,7 @@ main.addEventListener("click", async (e) => {
 })
 
 // Named for the shape of Stack, so a tab never draws one from an older ah
-const cacheKey = `ah-stack-rows-jjack:${location.pathname}`
+const cacheKey = `ah-stack-rows-tip-kind:${location.pathname}`
 const cached = read<Stack>(sessionStorage, cacheKey)
 let current: Stack | null = cached
 let currentError = ""

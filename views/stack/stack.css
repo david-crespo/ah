@@ -269,6 +269,46 @@ main .pr-meta {
 main .pr-meta .mono {
   font-size: 12px;
 }
+/* A new PR's branch named for its title, which is often long and which it
+   keeps once it's open */
+main .branch.from-title {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+/* The name for a PR's branch, the height of the buttons beside it */
+main input.branch-name {
+  width: 30ch;
+  height: 20px;
+  padding: 0 5px;
+  color: var(--fg);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+main input.branch-name:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+/* Beside the field while its draft is coming */
+main .spinner {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  vertical-align: middle;
+  border: 2px solid color-mix(in srgb, var(--muted) 35%, transparent);
+  border-top-color: var(--muted);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+main button.body-button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
 main .gh-pr {
   font-weight: 600;
   text-decoration: none;

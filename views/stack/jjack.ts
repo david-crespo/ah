@@ -5,9 +5,12 @@
 // button only asks. The server shows what jjack would do in a sheet on the
 // page's window (platform/ask.ts), then runs it only once the person clicks
 // there. A page with no window of ah's, like a browser tab, can't run one.
-// One run at a time per repo, counting the time its sheet is up.
+// One run at a time per repo, counting the time its sheet is up. And naming
+// a new PR's branch, served at the page's _ah/name-branch: a bookmark on its
+// tip's change, which becomes its tip in the stack file, so jjack names the
+// branch for it. That's local and undone with jj, so it has no sheet.
 
-import { readdir, readFile } from "node:fs/promises"
+import { readdir, readFile, rename, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import {
   captureOut,
@@ -31,9 +34,9 @@ import {
 import { rootFinder } from "../../core/workspace.ts"
 import type { Confirm, Question } from "../../platform/ask.ts"
 import { isRecord } from "../../platform/guards.ts"
-import { opHeadsDir, repoDir } from "../../platform/jj.ts"
+import { jj, opHeadsDir, repoDir } from "../../platform/jj.ts"
 import { run } from "../../platform/proc.ts"
-import { parseStackFile, STACK_FILE } from "./data.ts"
+import { type Pr, parseStackFile, readStack, STACK_FILE } from "./data.ts"
 import { forgetGithub } from "./github.ts"
 
 /** jjack's commands on a stack file, run at a workspace's root, which tests
@@ -48,12 +51,21 @@ export interface Jjack {
   ): Promise<SubmitResult>
   land(root: string, file: string, options: LandOptions, out: Out): Promise<LandResult>
   sync(root: string, file: string, out: Out): Promise<SyncResult>
+  /** The branch a new PR whose tip is the bookmark `name` gets, the branch
+   * prefix and `name`, and whether the remote has it already */
+  bookmarkBranch(root: string, name: string): Promise<{ branch: string; onRemote: boolean }>
 }
 
 /** jjack's library, with a context of its own for each call */
 export const jjackLibrary: Jjack = {
   status: async (root, file) =>
     status(await openContext(root, { out: captureOut() }), file),
+  async bookmarkBranch(root, name) {
+    const ctx = await openContext(root, { out: captureOut() })
+    const branch = ctx.config.branchPrefix + name
+    const heads = await ctx.repo.remoteHeads([`refs/heads/${branch}`])
+    return { branch, onRemote: heads.has(branch) }
+  },
   submit: async (root, file, options, out) =>
     submit(await openContext(root, { out }), { file }, options),
   land: async (root, file, options, out) =>
@@ -265,6 +277,87 @@ export async function runJjack(
     } finally {
       forgetGithub(pagePath)
     }
+  } catch (e) {
+    const code = e instanceof Refused ? e.status : 500
+    return new Response((e as Error).message, { status: code })
+  } finally {
+    busy.delete(repo)
+  }
+}
+
+/** A bookmark name the page can give: words of ASCII letters and digits
+ * joined by single hyphens, dots, underscores, or slashes, which jj takes
+ * unquoted and git takes in a branch name */
+const BOOKMARK = /^[A-Za-z0-9]+(?:[-._/][A-Za-z0-9]+)*$/
+
+const parseNaming = (body: unknown) =>
+  isRecord(body) && typeof body.tip === "string" && typeof body.name === "string"
+    ? { tip: body.tip, name: body.name.trim() }
+    : null
+
+/** Name the branch of the stack's PR with `tip`, as the page's `body` asks:
+ * a bookmark `name` on the tip's change, which becomes the entry's tip in
+ * the stack file, so a push opens the PR from the branch prefix and `name`.
+ * Only for a PR not on GitHub yet whose tip is a change ID. Refused for a
+ * name that isn't one ah takes, is a bookmark already, or has a branch
+ * jjack would report taken: one on the remote, or another PR's. */
+export async function nameBranch(
+  pagePath: string,
+  body: unknown,
+  jjack: Jjack,
+): Promise<Response> {
+  const ask = parseNaming(body)
+  if (!ask) return new Response("bad request", { status: 400 })
+  const { tip, name } = ask
+  if (!BOOKMARK.test(name) || name.endsWith(".lock"))
+    return new Response(
+      `'${name}' isn't a bookmark name ah takes: use letters, digits, and hyphens`,
+      { status: 400 },
+    )
+  const dir = dirname(pagePath)
+  const root = rootFinder()(dir)
+  if (!root) return new Response(`${dir} isn't in a jj workspace`, { status: 500 })
+  // Not while jjack might write the stack file
+  const repo = repoDir(root)
+  if (busy.has(repo))
+    return new Response("jjack is running or waiting for confirmation in this repo", {
+      status: 409,
+    })
+  busy.add(repo)
+  try {
+    const pr = (await readStack(pagePath)).rows.find(
+      (r): r is Pr => "n" in r && r.tip === tip,
+    )
+    if (!pr) throw new Refused(404, "not a PR in this stack")
+    // So the tip is a change ID, which jj takes as a revset as it is
+    if (pr.pr !== null || pr.tipKind !== "change")
+      throw new Refused(
+        409,
+        "Only a new PR whose tip is a change ID can have its branch named",
+      )
+    if (
+      await jj(root, "log", "--no-graph", "-r", `bookmarks(exact:"${name}")`, "-T", '"x"')
+    )
+      throw new Refused(409, `There's a bookmark named ${name} already`)
+    const { branch, onRemote } = await jjack.bookmarkBranch(root, name)
+    const { entries } = (await readStatus(pagePath, jjack).catch(() => null)) ?? {}
+    const owner = entries?.find((e) => e.pr !== null && e.branch === branch)
+    if (owner || onRemote)
+      throw new Refused(
+        409,
+        `The branch ${branch}, named for ${name}, is ${owner ? `the branch of #${owner.pr}` : "on the remote already"}. Pick another name.`,
+      )
+    await jj(root, "bookmark", "create", "-r", tip, "--", name)
+    // Read again, since it may have changed, and with the entry's other keys
+    // and the file's layout as they are, which jjack's writes keep the same
+    const path = join(dir, STACK_FILE)
+    const file = JSON.parse(await readFile(path, "utf8")) as { prs: { tip: string }[] }
+    file.prs.find((e) => e.tip === tip)!.tip = name
+    // A dotfile, which the page's watch leaves out, then renamed over it
+    const temp = join(dir, `.${STACK_FILE}.${process.pid}.tmp`)
+    await writeFile(temp, JSON.stringify(file, null, 2) + "\n")
+    await rename(temp, path)
+    return new Response(null, { status: 204 })
   } catch (e) {
     const code = e instanceof Refused ? e.status : 500
     return new Response((e as Error).message, { status: code })

@@ -85,6 +85,10 @@ export interface Pr extends Group {
   /** Its place in the stack, from 1 at the bottom */
   n: number
   tip: string
+  /** How jjack found its tip: a local bookmark, whose name a new PR's branch
+   * is named for, or a change ID, whose PR's branch is named for its title.
+   * null for a tip that isn't found, or a merged PR's. */
+  tipKind: "bookmark" | "change" | null
   /** Its title as jjack pushes it: its body file's heading, else its title
    * in the file */
   title: string
@@ -206,7 +210,7 @@ async function readCommits(file: StackFile, root: string, path: string): Promise
   const entries = file.prs.map((entry, i) => {
     const { commit, tipKind, pushed } = local.entries[i]
     const rev = tipKind === "bookmark" ? JSON.stringify(entry.tip) : entry.tip
-    return { entry, n: i + 1, commit, rev, pushed }
+    return { entry, n: i + 1, commit, tipKind, rev, pushed }
   })
   // The branch jjack's PRs target, such as (main@origin)
   const trunk = `(${local.trunk})`
@@ -318,6 +322,7 @@ async function readCommits(file: StackFile, root: string, path: string): Promise
     const row: Pr = {
       n,
       tip: entry.tip,
+      tipKind: e.tipKind,
       title: entry.title ?? "",
       body: entry.body ?? null,
       pr: entry.pr ?? null,

@@ -168,6 +168,7 @@ test("readStack takes each PR's commits and base from the graph", async () => {
     expect(prs(stack).map((p) => p.title)).toEqual(["PR 3", "Two, from the body", "PR 1"])
     const summary = prs(stack).map((p) => ({
       n: p.n,
+      tipKind: p.tipKind,
       base: p.base,
       diff: p.diff,
       commits: p.commits.map((c) => c.description.split("\n")[0]),
@@ -176,6 +177,7 @@ test("readStack takes each PR's commits and base from the graph", async () => {
     expect(summary).toEqual([
       {
         n: 3,
+        tipKind: "change",
         base: "one",
         // A change ID unquoted, as a revset
         diff: { from: '"one"', to: three },
@@ -184,6 +186,7 @@ test("readStack takes each PR's commits and base from the graph", async () => {
       },
       {
         n: 2,
+        tipKind: "bookmark",
         base: "one",
         diff: { from: '"one"', to: '"two"' },
         commits: ["Add c"],
@@ -191,6 +194,7 @@ test("readStack takes each PR's commits and base from the graph", async () => {
       },
       {
         n: 1,
+        tipKind: "bookmark",
         base: "main",
         diff: { from: '"main"', to: '"one"' },
         commits: ["Add b", "Add a"],
@@ -224,11 +228,18 @@ test("readStack takes each PR's commits and base from the graph", async () => {
     expect(more.rows[0]).toMatchObject({
       n: 5,
       title: "PR 4",
+      tipKind: null,
       missing: true,
       diff: null,
       commits: [],
     })
-    expect(more.rows.at(-1)).toMatchObject({ n: 1, merged: true, missing: false, pr: 4 })
+    expect(more.rows.at(-1)).toMatchObject({
+      n: 1,
+      tipKind: null,
+      merged: true,
+      missing: false,
+      pr: 4,
+    })
     const renumbered = (rows: Stack["rows"]) => rows.map((r) => ("n" in r ? r.tip : r))
     expect(renumbered(more.rows.slice(1, -1))).toEqual(renumbered(edited.rows))
   } finally {

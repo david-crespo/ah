@@ -6,6 +6,7 @@ import type { Entry } from "jjack"
 import { afterAll, beforeAll, expect, test } from "vitest"
 import type { Output } from "../../platform/proc.ts"
 import { STACK_FILE } from "./data.ts"
+import { branchName } from "./message.ts"
 import { stackApp } from "./routes.ts"
 
 let root: string
@@ -60,16 +61,19 @@ function app(answer: Output) {
     undefined,
     ai,
   )
-  const draft = async (tip: string | null) => {
-    const req = new Request("http://127.0.0.1:7521/view/page/stack-1/_ah/push-message", {
+  /** What the page's route `sub` answers for `tip` */
+  const ask = async (sub: string, tip: string | null) => {
+    const req = new Request(`http://127.0.0.1:7521/view/page/stack-1/${sub}`, {
       method: "POST",
       body: JSON.stringify({ tip }),
     })
-    const res = (await routes.routes("_ah/push-message", req, page, null))!
+    const res = (await routes.routes(sub, req, page, null))!
     expect(res.status).toBe(200)
-    return ((await res.json()) as { message: string }).message
+    return (await res.json()) as { message: string; name: string }
   }
-  return { draft, calls }
+  const draft = async (tip: string | null) => (await ask("_ah/push-message", tip)).message
+  const name = async (tip: string) => (await ask("_ah/branch-name", tip)).name
+  return { draft, name, calls }
 }
 
 const said = (stdout: string): Output => ({ success: true, code: 0, stdout, stderr: "" })
@@ -128,4 +132,49 @@ test("PRs only rebased since their push draft nothing, with no call", async () =
   const { draft, calls } = app(said("Never asked"))
   expect(await draft("two")).toBe("")
   expect(calls).toEqual([])
+})
+
+test("a branch name is drafted from the PR's title, body, commits, and stack, and cleaned up", async () => {
+  const change = jj("log", "--no-graph", "-r", "two", "-T", "change_id.short(12)")
+  write([
+    { tip: "one", title: "One" },
+    { tip: change, body: "two.md" },
+  ])
+  writeFileSync(join(root, "notes", "two.md"), "# Make b louder\n\nSo it's heard.\n")
+  const { name, calls } = app(said("`Feature/Louder B_Output.`\n\nIt makes b louder.\n"))
+  expect(await name(change)).toBe("louder-b-output")
+  expect(calls[0].args).toEqual(["-m", "neon", "-q", "--raw", "--ephemeral"])
+  expect(calls[0].input).toBe(
+    [
+      "Name the git branch for a pull request: two to four words in kebab-case, at most about 30 characters, using only lowercase ASCII letters, digits, and hyphens, saying what the pull request does. No prefix, no quotes, no explanation, nothing else.",
+      "Below are the pull request's title, its description if it has one, and the descriptions of its commits. When it's one of a stack, the stack's pull requests are listed too, from the bottom up, some with the branch they already have. Name this one for what sets it apart from the others, in keeping with their branches.",
+      "## Title",
+      "Make b louder",
+      "## Description",
+      "# Make b louder\n\nSo it's heard.",
+      "## Commits",
+      "Add b",
+      "## Stack",
+      "1. One (branch one)\n2. Make b louder (this one)",
+    ].join("\n\n"),
+  )
+  // A failed or unusable answer leaves the field empty, as does a tip no PR has
+  const failed = app({ success: false, code: null, stdout: "", stderr: "" })
+  expect(await failed.name(change)).toBe("")
+  expect(await app(said("Here's one: louder-b\n")).name(change)).toBe("")
+  const none = app(said("never-asked"))
+  expect(await none.name("other")).toBe("")
+  expect(none.calls).toEqual([])
+})
+
+test("branchName takes lowercase words joined by hyphens, cut at a word to 30 characters", () => {
+  expect(branchName("api-version-range-errors")).toBe("api-version-range-errors")
+  expect(branchName("spr/Range Errors")).toBe("range-errors")
+  expect(branchName("better-error-messages-for-old-api-clients")).toBe(
+    "better-error-messages-for-old",
+  )
+  expect(branchName("pneumonoultramicroscopicsilicovolcano")).toBe("")
+  expect(branchName("café-names")).toBe("")
+  expect(branchName("range--errors")).toBe("")
+  expect(branchName("")).toBe("")
 })

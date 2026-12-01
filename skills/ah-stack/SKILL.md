@@ -30,11 +30,22 @@ fails.
 ## Starting one
 
 A stack lives in a directory of its own,
-`.claude/notes/<YYYY-MM-DD>-<slug>-stack/`, which jj ignores. Make the stack
-file first, from the tip of each PR, bottom to top:
+`.claude/notes/<YYYY-MM-DD>-<slug>-stack/`, which jj ignores.
+
+Before writing the stack file, put a short bookmark on each PR's top change
+(`jj bookmark create vdocs-routes -r <change>`). When a new PR's tip is a
+bookmark, its branch is jjack's branch prefix followed by the bookmark's
+name, so with the prefix `spr/`, the bookmark `vdocs-routes` gives the
+branch `spr/vdocs-routes`. jjack pushes that branch, not the bookmark. A tip
+that is a bare change ID gets a branch named for the PR's title instead,
+which is often long. A PR keeps its branch once it's open. A good name is
+two to four words in kebab-case, at most about 30 characters, about what the
+PR does.
+
+Then make the stack file with those bookmarks as the tips, bottom to top:
 
 ```
-jjack init .claude/notes/2026-11-05-versioned-docs-stack/stack.json --tips 'vdocs-release-data | vdocs-routes | kxqzwmvtnlop'
+jjack init .claude/notes/2026-11-05-versioned-docs-stack/stack.json --tips 'vdocs-release-data | vdocs-routes | vdocs-serve'
 ```
 
 Each tip has to be an ancestor of the next. Each becomes an entry with the
@@ -66,7 +77,7 @@ what the machine exposes.
   "prs": [
     { "tip": "vdocs-release-data", "body": "vdocs-release-data.md" },
     { "tip": "vdocs-routes", "body": "vdocs-routes.md" },
-    { "tip": "kxqzwmvtnlop", "title": "Serve docs by release" }
+    { "tip": "vdocs-serve", "title": "Serve docs by release" }
   ]
 }
 ```
@@ -117,6 +128,16 @@ skepsis come to the agent the page is bound to as messages; treat them as the
 user's. A second click on the same diff brings its window forward rather
 than opening another. The server hosts skepsis itself. If a button has a red
 outline, its tooltip has the error.
+
+A PR whose tip is a change ID has its branch beside the tip: an open PR's
+branch on GitHub, or the branch a push would open it from. A bookmark tip
+goes without, since its branch is the bookmark's name after the prefix. A
+new PR whose tip is a change ID has a
+branch named for its title, which the page underlines. A Name branch button
+beside it opens a field with a short name drafted from the PR and the
+titles of the stack's other PRs. The field is disabled until the draft
+comes, and then the user can edit it. Create bookmark puts a bookmark of that name on the tip's
+change and makes it the PR's tip in the stack file.
 
 ## Pushing, landing, and syncing
 

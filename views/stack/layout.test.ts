@@ -1,7 +1,14 @@
 import { expect, test } from "vitest"
 import type { Pr, Shared } from "./data.ts"
 import type { GithubPr } from "./github.ts"
-import { arrangeRows, COPY_ICON, formatMessage, isCollapsed } from "./layout.ts"
+import {
+  arrangeRows,
+  COPY_ICON,
+  formatMessage,
+  isCollapsed,
+  nameable,
+  tipAndBranch,
+} from "./layout.ts"
 
 const gh = (state: GithubPr["state"]) => ({ state }) as GithubPr
 const pr = (n: number, rest: Partial<Pr> = {}) =>
@@ -37,6 +44,30 @@ test("a merged PR starts collapsed, and the user's choice wins either way", () =
   expect(isCollapsed(undefined, pr(1, { merged: true }), undefined)).toBe(true)
   expect(isCollapsed(false, open, gh("MERGED"))).toBe(false)
   expect(isCollapsed(true, open, gh("OPEN"))).toBe(true)
+})
+
+test("a PR's branch shows by its tip, underlined when it's named for an unopened PR's title", () => {
+  const slug = "spr/api-better-error-messages-for-responses"
+  // A change ID's PR, not opened: named for its title, and it can be named
+  const fresh = pr(2, { tip: "kxqzwmvt", tipKind: "change", pr: null })
+  expect(nameable(fresh)).toBe(true)
+  expect(tipAndBranch(fresh, slug)).toBe(
+    `<span class="mono">kxqzwmvt <span class="branch from-title" title="The branch a push opens this PR from, named for its title. The PR keeps it once it's open.">→ ${slug}</span></span>`,
+  )
+  // A bookmark's PR, not opened: named for the bookmark
+  const bookmarked = pr(2, { tip: "range-errors", tipKind: "bookmark", pr: null })
+  expect(nameable(bookmarked)).toBe(false)
+  expect(tipAndBranch(bookmarked, "spr/range-errors")).toBe(
+    '<span class="mono">range-errors</span>',
+  )
+  // An open PR keeps its branch, whatever its tip is
+  const open = pr(1, { tip: "kxqzwmvt", tipKind: "change", pr: 5 })
+  expect(nameable(open)).toBe(false)
+  expect(tipAndBranch(open, slug)).toBe(
+    `<span class="mono">kxqzwmvt <span class="branch" title="The PR's branch">→ ${slug}</span></span>`,
+  )
+  // Before jjack says, only the tip
+  expect(tipAndBranch(fresh, undefined)).toBe('<span class="mono">kxqzwmvt</span>')
 })
 
 test("formatMessage puts backticked spans in code and adds a copy button for commands", () => {

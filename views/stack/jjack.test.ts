@@ -1,5 +1,12 @@
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
@@ -124,6 +131,7 @@ function app(
       out.line("🧹", "Synced")
       return {} as SyncResult
     },
+    bookmarkBranch: async (_root, name) => ({ branch: `spr/${name}`, onRemote: false }),
   }
   const confirm = async (_page: URL, q: Question) => {
     asked.push(q)
@@ -280,6 +288,120 @@ test("a run that fails answers 500 with its output and why", async () => {
     status: 500,
     text: "🔁  Pushing one\n  🛑  boom",
   })
+})
+
+test("naming a branch puts a bookmark on the tip's change and makes it the tip, or refuses", async () => {
+  // A repo with main pushed to origin, which jjack's trunk is, and three
+  // commits above it. The stack's directory, with the remote, is ignored.
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "ah-name-")))
+  const jj = (...args: string[]) =>
+    execFileSync("jj", ["--config", "user.email=t@t", "--config", "user.name=t", ...args], {
+      cwd: dir,
+      stdio: "pipe",
+    }).toString()
+  const notes = join(dir, "notes")
+  jj("git", "init")
+  writeFileSync(join(dir, ".gitignore"), "notes/\n")
+  jj("commit", "-m", "Ignore notes")
+  mkdirSync(notes)
+  execFileSync("git", ["init", "--bare", "--quiet", join(notes, "remote.git")])
+  jj("git", "remote", "add", "origin", join(notes, "remote.git"))
+  jj("bookmark", "create", "main", "-r", "@-")
+  jj("git", "push", "--bookmark", "main")
+  const change: Record<string, string> = {}
+  for (const name of ["a", "b", "c"]) {
+    writeFileSync(join(dir, `${name}.txt`), `${name}\n`)
+    jj("commit", "-m", `Add ${name}`)
+    change[name] = jj("log", "--no-graph", "-r", "@-", "-T", "change_id.short(12)")
+  }
+  jj("bookmark", "create", "one", "-r", change.a)
+  // As jjack writes it: one is open, two is new with a change ID for its tip
+  // and a key jjack doesn't know, and three is open with a change ID for its
+  // tip
+  const stack = (two: string) =>
+    JSON.stringify(
+      {
+        prs: [
+          { tip: "one", title: "One", pr: 5 },
+          { tip: two, title: "Two", reviewers: ["someone"] },
+          { tip: change.c, title: "Three", pr: 7 },
+        ],
+        notes: ["A note"],
+        title: "S",
+      },
+      null,
+      2,
+    ) + "\n"
+  const file = join(notes, STACK_FILE)
+  writeFileSync(file, stack(change.b))
+  const status: Status = {
+    ...STATUS,
+    entries: [
+      { ...entry("one", 5), branch: "spr/one-branch" },
+      { ...entry("two", null), tip: change.b, branch: "spr/two-from-the-title" },
+      { ...entry("three", 7), tip: change.c, branch: "spr/three" },
+    ],
+  }
+  const jjack = {
+    status: async () => status,
+    bookmarkBranch: async (_root: string, name: string) => ({
+      branch: `spr/${name}`,
+      onRemote: name === "on-remote",
+    }),
+  } as unknown as Jjack
+  const routes = stackApp(async () => new Response(null, { status: 204 }), undefined, jjack)
+  const name = async (body: unknown) => {
+    const req = new Request("http://127.0.0.1:7521/view/page/stack-1/_ah/name-branch", {
+      method: "POST",
+      body: JSON.stringify(body),
+    })
+    const res = (await routes.routes(
+      "_ah/name-branch",
+      req,
+      join(notes, "index.html"),
+      null,
+    ))!
+    return { status: res.status, text: await res.text() }
+  }
+  // The local ones, without any the user's jj config tracks on origin
+  const bookmarks = () => jj("bookmark", "list", "-T", 'if(!remote, name ++ "\\n")')
+  try {
+    const refusals = [
+      [{ tip: change.b }, 400, "bad request"],
+      [{ tip: change.b, name: "two words" }, 400, "isn't a bookmark name"],
+      [{ tip: change.b, name: "-x" }, 400, "isn't a bookmark name"],
+      [{ tip: change.b, name: "one" }, 409, "There's a bookmark named one already"],
+      [
+        { tip: change.b, name: "on-remote" },
+        409,
+        "spr/on-remote, named for on-remote, is on the remote",
+      ],
+      [{ tip: change.b, name: "one-branch" }, 409, "is the branch of #5"],
+      // A bookmark's PR, and an open PR, whose branch can't change
+      [{ tip: "one", name: "uno" }, 409, "Only a new PR whose tip is a change ID"],
+      [{ tip: change.c, name: "tres" }, 409, "Only a new PR whose tip is a change ID"],
+      [{ tip: "other", name: "other" }, 404, "not a PR in this stack"],
+    ] as const
+    for (const [body, code, text] of refusals) {
+      const res = await name(body)
+      expect(res.status).toBe(code)
+      expect(res.text).toContain(text)
+    }
+    expect(readFileSync(file, "utf8")).toBe(stack(change.b))
+    expect(bookmarks()).toBe("main\none\n")
+
+    expect(await name({ tip: change.b, name: " louder-b " })).toEqual({
+      status: 204,
+      text: "",
+    })
+    expect(jj("log", "--no-graph", "-r", "louder-b", "-T", "change_id.short(12)")).toBe(
+      change.b,
+    )
+    // Only the tip changed
+    expect(readFileSync(file, "utf8")).toBe(stack("louder-b"))
+  } finally {
+    rmSync(dir, { recursive: true })
+  }
 })
 
 test("readStatus asks jjack, keeps what it says, and doesn't keep a failure", async () => {
