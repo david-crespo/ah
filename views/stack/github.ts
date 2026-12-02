@@ -16,7 +16,11 @@ export interface GithubPr {
   url: string
   state: "OPEN" | "CLOSED" | "MERGED"
   isDraft: boolean
+  /** Its title, trimmed as jjack compares it with the stack file's */
   title: string
+  /** Its body, normalized as jjack compares it: `\n` line endings, and no
+   * whitespace at the end or blank lines at the start */
+  body: string
   /** APPROVED, CHANGES_REQUESTED, REVIEW_REQUIRED, or empty */
   reviewDecision: string
   /** The checks on its head, all together; null with none */
@@ -32,7 +36,7 @@ export type Checks = "pass" | "fail" | "pending"
 export type GithubPrs = Record<string, GithubPr>
 
 /** A PR's fields, and the checks on its head commit */
-const PR = `number url state isDraft title reviewDecision
+const PR = `number url state isDraft title body reviewDecision
   stack { number size } stackEntry { position } commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) {
     nodes { ... on CheckRun { status conclusion } ... on StatusContext { state } }
   } } } } }`
@@ -119,6 +123,11 @@ async function fetchPrs(pagePath: string, gh: GhRun): Promise<GithubPrs> {
       const checks = commits.nodes[0]?.commit.statusCheckRollup?.contexts.nodes ?? []
       const github: GithubPr = {
         ...rest,
+        title: rest.title.trim(),
+        body: rest.body
+          .replaceAll("\r\n", "\n")
+          .trimEnd()
+          .replace(/^(?:[^\S\n]*\n)+/, ""),
         reviewDecision: reviewDecision ?? "",
         checks: summarizeChecks(checks),
         stack: stack ? { ...stack, position: stackEntry?.position ?? 0 } : null,

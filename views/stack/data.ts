@@ -94,6 +94,8 @@ export interface Pr extends Group {
   title: string
   /** Its body file, relative to the stack file */
   body: string | null
+  /** Its body as jjack pushes it, without the title: empty with no body file */
+  bodyText: string
   /** Its number on GitHub, once jjack has opened it */
   pr: number | null
   /** jjack has marked it merged, and leaves it out */
@@ -186,17 +188,17 @@ export async function readStack(pagePath: string): Promise<Stack> {
     stack.catch(() => stacks.delete(pagePath))
   }
   const stack = await hit.stack
-  // Each title as jjack pushes it, read from the bodies each time. When jjack
-  // has none, as when a body can't be read, the title key stands in so the
-  // page still draws.
+  // Each title and body as jjack pushes them, read from the bodies each time.
+  // When jjack has none, as when a body can't be read, the title key stands
+  // in so the page still draws.
   const rows = stack.rows.map(async (row) => {
     if (!("n" in row)) return row
     const entry = file.prs[row.n - 1]
-    const title = await entryText(entry, dir).then(
-      ({ text }) => text.title,
-      () => entry.title ?? "",
+    const { title, body } = await entryText(entry, dir).then(
+      ({ text }) => text,
+      () => ({ title: entry.title ?? "", body: "" }),
     )
-    return { ...row, title }
+    return { ...row, title, bodyText: body }
   })
   return { ...stack, rows: await Promise.all(rows) }
 }
@@ -325,6 +327,7 @@ async function readCommits(file: StackFile, root: string, path: string): Promise
       tipKind: e.tipKind,
       title: entry.title ?? "",
       body: entry.body ?? null,
+      bodyText: "",
       pr: entry.pr ?? null,
       merged: !!entry.merged,
       missing: !entry.merged && e.commit === null,

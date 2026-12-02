@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
+  entryText,
   JjackError,
   type LandResult,
   type PullRequestResult,
@@ -20,7 +21,8 @@ import {
 } from "jjack"
 import { afterAll, beforeAll, expect, test } from "vitest"
 import type { Question } from "../../platform/ask.ts"
-import { STACK_FILE } from "./data.ts"
+import { parseStackFile, STACK_FILE } from "./data.ts"
+import type { GhRun } from "./github.ts"
 import { type Jjack, readStatus } from "./jjack.ts"
 import { stackApp } from "./routes.ts"
 
@@ -138,15 +140,21 @@ function app(
     return await answer(q)
   }
   const routes = stackApp(async () => new Response(null, { status: 204 }), confirm, jjack)
-  const run = async (command: string, tip: string | null, message = "") => {
+  const run = async (
+    command: string,
+    tip: string | null,
+    message = "",
+    overwrite = false,
+  ) => {
     const req = new Request("http://127.0.0.1:7521/view/page/stack-1/_ah/jjack", {
       method: "POST",
-      body: JSON.stringify({ command, tip, message }),
+      body: JSON.stringify({ command, tip, message, overwrite }),
     })
     const res = (await routes.routes("_ah/jjack", req, page, null))!
     return { status: res.status, text: await res.text() }
   }
-  const push = (tip: string | null, message = "") => run("submit", tip, message)
+  const push = (tip: string | null, message = "", overwrite = false) =>
+    run("submit", tip, message, overwrite)
   return { run, push, asked, planned, runs }
 }
 
@@ -155,7 +163,11 @@ test("Push shows jjack's dry run, then submits up to the PR", async () => {
   const res = await push("three", "Address review")
   expect(res.status).toBe(200)
   expect(JSON.parse(res.text)).toEqual({ done: true, output: "🔁  Pushing one" })
-  expect(planned[0].options).toEqual({ upto: "three", dryRun: true })
+  expect(planned[0].options).toEqual({
+    upto: "three",
+    overwriteGithub: false,
+    dryRun: true,
+  })
   // Newest first, leaving out three, which is up to date
   expect(asked[0]).toEqual({
     heading: "Push 2 PRs?",
@@ -167,7 +179,20 @@ test("Push shows jjack's dry run, then submits up to the PR", async () => {
     more: 0,
     button: "Push",
   })
-  const options = { upto: "three", message: "Address review" }
+  const options = { upto: "three", overwriteGithub: false, message: "Address review" }
+  expect(runs).toEqual([{ command: "submit", root, file, options }])
+})
+
+test("Use the file's pushes over titles and bodies edited on GitHub", async () => {
+  const { push, asked, planned, runs } = app(() => true)
+  expect((await push("three", "Address review", true)).status).toBe(200)
+  expect(planned[0].options).toEqual({ upto: "three", overwriteGithub: true, dryRun: true })
+  expect(asked[0].notes).toEqual([
+    "Titles and bodies edited on GitHub are replaced with the stack file's.",
+    "Message for the commits that update open PRs:",
+    "Address review",
+  ])
+  const options = { upto: "three", overwriteGithub: true, message: "Address review" }
   expect(runs).toEqual([{ command: "submit", root, file, options }])
 })
 
@@ -176,7 +201,11 @@ test("Push all has no upto, and an empty message sends none", async () => {
   expect((await push(null)).status).toBe(200)
   // jjack picks the message, so the sheet has none to show
   expect(asked[0].notes).toEqual([])
-  expect(runs[0].options).toEqual({ upto: undefined, message: undefined })
+  expect(runs[0].options).toEqual({
+    upto: undefined,
+    overwriteGithub: false,
+    message: undefined,
+  })
 })
 
 test("a row says what its push does, with a message only for an update", async () => {
@@ -399,6 +428,144 @@ test("naming a branch puts a bookmark on the tip's change and makes it the tip, 
     )
     // Only the tip changed
     expect(readFileSync(file, "utf8")).toBe(stack("louder-b"))
+  } finally {
+    rmSync(dir, { recursive: true })
+  }
+})
+
+test("Take GitHub's writes GitHub's title and body in the form the entry has, once confirmed", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "ah-take-")))
+  const jj = (...args: string[]) => execFileSync("jj", args, { cwd: dir, stdio: "pipe" })
+  jj("git", "init")
+  jj("git", "remote", "add", "origin", "https://github.com/o/r")
+  // A body with a heading, a body under the title key, a title key with no
+  // body file, and a PR not on GitHub yet
+  const prs = [
+    { tip: "heading", body: "heading.md", pr: 1, synced: "sha256:x" },
+    { tip: "keyed", title: "Keyed", body: "keyed.md", pr: 2, reviewers: ["someone"] },
+    { tip: "bare", title: "Bare", pr: 3 },
+    { tip: "fresh", title: "Fresh" },
+  ]
+  const stack = JSON.stringify({ prs, title: "S" }, null, 2) + "\n"
+  const stackFile = join(dir, STACK_FILE)
+  writeFileSync(stackFile, stack)
+  writeFileSync(join(dir, "heading.md"), "# Heading here\n\nText here\n")
+  writeFileSync(join(dir, "keyed.md"), "Text here\n")
+  // GitHub's, by number, as GitHub has them now
+  const github: Record<string, { title: string; body: string }> = {
+    1: { title: " Heading on GitHub ", body: "\r\nText\r\non GitHub\r\n" },
+    2: { title: "Keyed on GitHub", body: "Text on GitHub" },
+    3: { title: "Bare on GitHub", body: "" },
+  }
+  const gh: GhRun = async (...args) => {
+    const vars = args.map((a) => a.match(/^(p\d+)=(\d+)$/)).filter((m) => m !== null)
+    const pr = (n: string) => ({
+      number: Number(n),
+      url: "",
+      state: "OPEN",
+      isDraft: false,
+      reviewDecision: null,
+      commits: { nodes: [] },
+      ...github[n],
+    })
+    const repository = Object.fromEntries(vars.map(([, alias, n]) => [alias, pr(n)]))
+    const stdout = JSON.stringify({ data: { repository } })
+    return { success: true, code: 0, stdout, stderr: "" }
+  }
+  let answer: boolean | null = true
+  const asked: Question[] = []
+  const confirm = async (_page: URL, q: Question) => {
+    asked.push(q)
+    return answer
+  }
+  const routes = stackApp(
+    async () => new Response(null, { status: 204 }),
+    confirm,
+    {} as Jjack,
+    gh,
+  )
+  const take = async (tip: string) => {
+    const req = new Request("http://127.0.0.1:7521/view/page/stack-1/_ah/take-github", {
+      method: "POST",
+      body: JSON.stringify({ tip }),
+    })
+    const res = (await routes.routes(
+      "_ah/take-github",
+      req,
+      join(dir, "index.html"),
+      null,
+    ))!
+    return { status: res.status, text: await res.text() }
+  }
+  const read = (name: string) => readFileSync(join(dir, name), "utf8")
+  /** The entry's title and body as jjack reads them */
+  const text = async (tip: string) =>
+    (
+      await entryText(
+        parseStackFile(read(STACK_FILE)).prs.find((e) => e.tip === tip)!,
+        dir,
+      )
+    ).text
+  try {
+    // Outside ah's window, or cancelled, it writes nothing
+    answer = null
+    expect(await take("heading")).toMatchObject({ status: 409 })
+    answer = false
+    expect(JSON.parse((await take("keyed")).text)).toMatchObject({ done: false })
+    expect(read("heading.md")).toBe("# Heading here\n\nText here\n")
+    expect(read("keyed.md")).toBe("Text here\n")
+    expect(read(STACK_FILE)).toBe(stack)
+    expect(asked[1]).toEqual({
+      heading: "Replace the file's title and body with GitHub's?",
+      notes: [
+        "GitHub's title and body are written to keyed.md and stack.json. Edits made here since the last push are lost.",
+      ],
+      rows: [{ id: "#2", text: "Keyed on GitHub" }],
+      more: 0,
+      button: "Replace",
+    })
+
+    answer = true
+    // A heading stays a heading, and the stack file is as it was
+    expect(await take("heading")).toEqual({
+      status: 200,
+      text: JSON.stringify({
+        done: true,
+        output: "Took the title and body of #1 from GitHub",
+      }),
+    })
+    expect(read("heading.md")).toBe("# Heading on GitHub\n\nText\non GitHub\n")
+    expect(read(STACK_FILE)).toBe(stack)
+    expect(await text("heading")).toEqual({
+      title: "Heading on GitHub",
+      body: "Text\non GitHub",
+    })
+    // A title key stays the title, with only it changed in the stack file
+    expect((await take("keyed")).status).toBe(200)
+    expect(read("keyed.md")).toBe("Text on GitHub\n")
+    expect(await text("keyed")).toEqual({
+      title: "Keyed on GitHub",
+      body: "Text on GitHub",
+    })
+    // With no body file, an empty body only changes the title key
+    expect((await take("bare")).status).toBe(200)
+    const written = (title: string) =>
+      JSON.parse(read(STACK_FILE)).prs.find((e: { tip: string }) => e.tip === title)
+    expect(written("keyed")).toEqual({ ...prs[1], title: "Keyed on GitHub" })
+    expect(written("bare")).toEqual({ ...prs[2], title: "Bare on GitHub" })
+    // But a body has nowhere to go, and a PR not on GitHub has none to take
+    github[3].body = "A body"
+    const before = read(STACK_FILE)
+    expect(await take("bare")).toMatchObject({
+      status: 409,
+      text: expect.stringContaining("no body file"),
+    })
+    expect(await take("fresh")).toMatchObject({
+      status: 409,
+      text: "fresh has no PR on GitHub",
+    })
+    expect(await take("other")).toMatchObject({ status: 404 })
+    expect(read(STACK_FILE)).toBe(before)
   } finally {
     rmSync(dir, { recursive: true })
   }

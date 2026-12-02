@@ -8,12 +8,16 @@
 // One run at a time per repo, counting the time its sheet is up. And naming
 // a new PR's branch, served at the page's _ah/name-branch: a bookmark on its
 // tip's change, which becomes its tip in the stack file, so jjack names the
-// branch for it. That's local and undone with jj, so it has no sheet.
+// branch for it. That's local and undone with jj, so it has no sheet. And
+// taking a PR's title and body from GitHub into the stack file, served at the
+// page's _ah/take-github, for when both changed since the last push. It
+// overwrites the file's, so it asks in the sheet as a run does.
 
 import { readdir, readFile, rename, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import {
   captureOut,
+  entryText,
   JjackError,
   land,
   openContext,
@@ -37,7 +41,7 @@ import { isRecord } from "../../platform/guards.ts"
 import { jj, opHeadsDir, repoDir } from "../../platform/jj.ts"
 import { run } from "../../platform/proc.ts"
 import { type Pr, parseStackFile, readStack, STACK_FILE } from "./data.ts"
-import { forgetGithub } from "./github.ts"
+import { forgetGithub, type GhRun, readGithub } from "./github.ts"
 
 /** jjack's commands on a stack file, run at a workspace's root, which tests
  * stand in for */
@@ -116,11 +120,13 @@ export type Command = "submit" | "land" | "sync"
 
 /** What a page asks jjack to do: submit or land the PRs up to the one with
  * `tip`, or all of them with null, or sync the stack. `message` is for the
- * commits a submit adds to open PRs. */
+ * commits a submit adds to open PRs. With `overwrite`, a submit replaces
+ * titles and bodies edited on GitHub with the stack file's. */
 export interface Ask {
   command: Command
   tip: string | null
   message: string
+  overwrite: boolean
 }
 
 const parseAsk = (body: unknown): Ask | null =>
@@ -128,7 +134,12 @@ const parseAsk = (body: unknown): Ask | null =>
   (body.command === "submit" || body.command === "land" || body.command === "sync") &&
   (body.tip === null || typeof body.tip === "string") &&
   typeof body.message === "string"
-    ? { command: body.command, tip: body.tip, message: body.message }
+    ? {
+        command: body.command,
+        tip: body.tip,
+        message: body.message,
+        overwrite: body.overwrite === true,
+      }
     : null
 
 /** The sheet's rows, at most 8 */
@@ -173,10 +184,14 @@ function pushQuestion(ask: Ask, plan: SubmitResult): Question {
     return { id, title: p.title, text: `${p.title}: ${what.join(", ")}` }
   })
   const updates = todo.some((p) => p.number !== null && p.action === "update")
-  const notes =
-    updates && ask.message
+  const notes = [
+    ...(ask.overwrite
+      ? ["Titles and bodies edited on GitHub are replaced with the stack file's."]
+      : []),
+    ...(updates && ask.message
       ? ["Message for the commits that update open PRs:", ask.message]
-      : []
+      : []),
+  ]
   return sheet("Push", rows, notes)
 }
 
@@ -241,13 +256,14 @@ export async function runJjack(
   try {
     const file = join(dir, STACK_FILE)
     const upto = ask.tip ?? undefined
+    const overwriteGithub = ask.overwrite
     let question: Question
     if (ask.command === "submit") {
       // jjack's reads take no snapshot and its submit does, so take one
       // first: the sheet then shows what the submit pushes
       await run("jj", ["util", "snapshot"], { cwd: root })
       const plan = await jjack
-        .submit(root, file, { upto, dryRun: true }, captureOut())
+        .submit(root, file, { upto, overwriteGithub, dryRun: true }, captureOut())
         .catch((e: unknown) => {
           throw e instanceof JjackError ? new Refused(409, e.message) : e
         })
@@ -265,9 +281,10 @@ export async function runJjack(
     if (!yes) return Response.json({ done: false, output: "cancelled" })
     const out = captureOut()
     try {
-      if (ask.command === "submit")
-        await jjack.submit(root, file, { upto, message: ask.message || undefined }, out)
-      else if (ask.command === "land") await jjack.land(root, file, { upto }, out)
+      if (ask.command === "submit") {
+        const message = ask.message || undefined
+        await jjack.submit(root, file, { upto, overwriteGithub, message }, out)
+      } else if (ask.command === "land") await jjack.land(root, file, { upto }, out)
       else await jjack.sync(root, file, out)
       return Response.json({ done: true, output: out.text.trim() })
     } catch (e) {
@@ -348,16 +365,98 @@ export async function nameBranch(
         `The branch ${branch}, named for ${name}, is ${owner ? `the branch of #${owner.pr}` : "on the remote already"}. Pick another name.`,
       )
     await jj(root, "bookmark", "create", "-r", tip, "--", name)
-    // Read again, since it may have changed, and with the entry's other keys
-    // and the file's layout as they are, which jjack's writes keep the same
-    const path = join(dir, STACK_FILE)
-    const file = JSON.parse(await readFile(path, "utf8")) as { prs: { tip: string }[] }
-    file.prs.find((e) => e.tip === tip)!.tip = name
-    // A dotfile, which the page's watch leaves out, then renamed over it
-    const temp = join(dir, `.${STACK_FILE}.${process.pid}.tmp`)
-    await writeFile(temp, JSON.stringify(file, null, 2) + "\n")
-    await rename(temp, path)
+    await editEntry(dir, tip, (e) => (e.tip = name))
     return new Response(null, { status: 204 })
+  } catch (e) {
+    const code = e instanceof Refused ? e.status : 500
+    return new Response((e as Error).message, { status: code })
+  } finally {
+    busy.delete(repo)
+  }
+}
+
+/** Change the entry with `tip` in the stack file in `dir` with `edit`. The
+ * file is read again, since it may have changed. The entries' other keys and
+ * the file's layout stay as they are, as with jjack's writes. */
+async function editEntry(
+  dir: string,
+  tip: string,
+  edit: (entry: { tip: string; title?: string }) => void,
+) {
+  const path = join(dir, STACK_FILE)
+  const file = JSON.parse(await readFile(path, "utf8")) as { prs: { tip: string }[] }
+  edit(file.prs.find((e) => e.tip === tip)!)
+  // A dotfile, which the page's watch leaves out, then renamed over it
+  const temp = join(dir, `.${STACK_FILE}.${process.pid}.tmp`)
+  await writeFile(temp, JSON.stringify(file, null, 2) + "\n")
+  await rename(temp, path)
+}
+
+/** Replace the title and body of the stack's PR with `tip`, as the page's
+ * `body` asks, with GitHub's as GitHub has them now, once the person confirms
+ * it in `confirm`. GitHub's body goes to the body file, under GitHub's title
+ * as a `# ` heading. If the title is in the entry's title key, or there's no
+ * body file, the title goes to the key. `{ done, output }`, as from runJjack.
+ * Refused for a PR not on GitHub, and for an entry with no body file when
+ * GitHub's body isn't empty, since there's no file to write it to. */
+export async function takeGithub(
+  pagePath: string,
+  page: URL,
+  body: unknown,
+  confirm: Confirm,
+  gh: GhRun,
+): Promise<Response> {
+  const tip = isRecord(body) && typeof body.tip === "string" ? body.tip : null
+  if (tip === null) return new Response("bad request", { status: 400 })
+  const dir = dirname(pagePath)
+  const root = rootFinder()(dir)
+  if (!root) return new Response(`${dir} isn't in a jj workspace`, { status: 500 })
+  // Not while jjack might write the stack file
+  const repo = repoDir(root)
+  if (busy.has(repo))
+    return new Response("jjack is running or waiting for confirmation in this repo", {
+      status: 409,
+    })
+  busy.add(repo)
+  try {
+    const { prs } = parseStackFile(await readFile(join(dir, STACK_FILE), "utf8"))
+    const entry = prs.find((e) => e.tip === tip)
+    if (!entry) throw new Refused(404, "not a PR in this stack")
+    forgetGithub(pagePath)
+    const pr = (await readGithub(pagePath, gh))[tip]
+    if (!pr) throw new Refused(409, `${tip} has no PR on GitHub`)
+    if (!entry.body && pr.body)
+      throw new Refused(
+        409,
+        `${tip} has no body file to write the body of #${pr.number} to: give its entry a body key, then take GitHub's again`,
+      )
+    const keyed = (await entryText(entry, dir).catch(() => null))?.source === "key"
+    // GitHub's title goes to the title key when the title is read from there,
+    // or when there's no body file for a heading
+    const inKey = keyed || !entry.body
+    const files = [entry.body, inKey && STACK_FILE].filter(Boolean)
+    const yes = await confirm(page, {
+      heading: "Replace the file's title and body with GitHub's?",
+      notes: [
+        `GitHub's title and body are written to ${files.join(" and ")}. Edits made here since the last push are lost.`,
+      ],
+      rows: [{ id: `#${pr.number}`, text: pr.title }],
+      more: 0,
+      button: "Replace",
+    })
+    if (yes === null)
+      throw new Refused(
+        409,
+        "Taking GitHub's title and body asks you in ah's window for this page, on the Mac, so it can't be done from here: do it from there (ah tool stack opens it)",
+      )
+    if (!yes) return Response.json({ done: false, output: "cancelled" })
+    if (entry.body) {
+      const markdown = (keyed ? pr.body : `# ${pr.title}\n\n${pr.body}`).trimEnd()
+      await writeFile(join(dir, entry.body), markdown && `${markdown}\n`)
+    }
+    if (inKey) await editEntry(dir, tip, (e) => (e.title = pr.title))
+    const output = `Took the title and body of #${pr.number} from GitHub`
+    return Response.json({ done: true, output })
   } catch (e) {
     const code = e instanceof Refused ? e.status : 500
     return new Response((e as Error).message, { status: code })

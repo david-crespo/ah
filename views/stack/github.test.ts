@@ -44,7 +44,8 @@ test("readGithub asks gh once for the stack's PRs, by number", async () => {
       url: "https://github.com/o/r/pull/7",
       state: "OPEN",
       isDraft: false,
-      title: "One on GitHub",
+      title: " One on GitHub ",
+      body: "\r\n\r\nThe body\r\non GitHub \r\n",
       reviewDecision: null,
       commits: {
         nodes: [
@@ -69,7 +70,9 @@ test("readGithub asks gh once for the stack's PRs, by number", async () => {
       expect.arrayContaining(["owner=o", "name=r", "-F", "p0=7", "p1=9"]),
     )
     const { commits: _, ...rest } = pr
-    const want = { ...rest, reviewDecision: "", checks: "pass", stack: null }
+    // The title and body normalized as jjack compares them
+    const text = { title: "One on GitHub", body: "The body\non GitHub" }
+    const want = { ...rest, ...text, reviewDecision: "", checks: "pass", stack: null }
     expect(github).toEqual({ one: want })
   } finally {
     rmSync(dir, { recursive: true })

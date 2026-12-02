@@ -58,6 +58,17 @@ main .problem {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* A title or body changed both in the stack file and on GitHub, with a
+   button for each side */
+main .text-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--warn);
+}
 /* Backticked code and copyable commands in jjack messages */
 main .problem code,
 main .error code,
@@ -614,7 +625,8 @@ main button.push-button {
   border-radius: 4px;
   cursor: pointer;
 }
-main .pr-meta button.push-button {
+main .pr-meta button.push-button,
+main .text-choice button.push-button {
   margin-left: 0;
   height: 20px;
   padding: 0 8px;

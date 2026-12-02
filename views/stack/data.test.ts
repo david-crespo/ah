@@ -166,6 +166,7 @@ test("readStack takes each PR's commits and base from the graph", async () => {
     const stack = await repo.stack(...file)
     expect(stack.title).toBe("S")
     expect(prs(stack).map((p) => p.title)).toEqual(["PR 3", "Two, from the body", "PR 1"])
+    expect(prs(stack).map((p) => p.bodyText)).toEqual(["Text", "Text", ""])
     const summary = prs(stack).map((p) => ({
       n: p.n,
       tipKind: p.tipKind,

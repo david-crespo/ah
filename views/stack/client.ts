@@ -28,7 +28,10 @@
 // one PR, Push all under the title pushes them all. Land and Sync go through
 // the same sheet, and Land syncs once its PRs have landed. Outside ah's
 // window, as in a browser tab, there's no sheet to confirm in, so the
-// buttons say so.
+// buttons say so. A PR whose title or body changed both in the stack file
+// and on GitHub since the last push, which jjack won't push, has a choice in
+// place of its Push button: push the file's over GitHub's, or take GitHub's
+// into the file. The server asks in the same sheet for both.
 //
 // By a PR's tip, when that's a change ID, is its branch, once jjack has
 // said: an open PR's head, or the one a push would open it from. A bookmark
@@ -190,11 +193,15 @@ function githubLead(gh: GithubPr): string {
  * output */
 type RunResult = { ok: boolean; text: string }
 
-/** Runs of jjack from this page, by the tip of the PR they were clicked on,
- * or ALL for the buttons under the title: the command while it's out, or
- * how it ended, which shows until the user dismisses it or another is
- * clicked there. One cancelled in the sheet leaves nothing. */
-const runs = new Map<string, Command | RunResult>()
+/** What a run from this page does: a jjack command, or taking a PR's title
+ * and body from GitHub */
+type Action = Command | "take"
+
+/** Runs from this page, by the tip of the PR they were clicked on, or ALL
+ * for the buttons under the title: the action while it's out, or how it
+ * ended, which shows until the user dismisses it or another is clicked
+ * there. One cancelled in the sheet leaves nothing. */
+const runs = new Map<string, Action | RunResult>()
 const ALL = "*"
 const running = (key: string) => typeof runs.get(key) === "string"
 
@@ -216,21 +223,28 @@ function needsPush(pr: Pr): boolean {
   return pr.pr === null ? pr.commits.length > 0 : pr.unpushed > 0
 }
 
-const RUNNING = { submit: "Pushing…", land: "Landing…", sync: "Syncing…" }
+const RUNNING = { submit: "Pushing…", land: "Landing…", sync: "Syncing…", take: "Taking…" }
 
 /** A button that runs `command` for `key`, a PR's tip or ALL, disabled
- * while a run for `key` is out */
-function runButton(command: Command, key: string, label: string, title: string): string {
+ * while a run for `key` is out. With `overwrite`, a push replaces titles and
+ * bodies edited on GitHub with the stack file's. */
+function runButton(
+  command: Action,
+  key: string,
+  label: string,
+  title: string,
+  overwrite = false,
+): string {
   const out = runs.get(key)
   const [text, tooltip] = !inWindow
     ? [
         `${label} in ah's window`,
-        "jjack runs are confirmed in ah's window for this page: open it with ah tool stack",
+        "This is confirmed in ah's window for this page: open it with ah tool stack",
       ]
     : out === command
       ? [RUNNING[command], "Waiting for you to confirm in the window's sheet, then running"]
       : [label, `${title}, once you confirm in the window`]
-  return `<button type="button" class="push-button${inWindow ? "" : " elsewhere"}" data-run="${command}" data-for="${escapeHtml(key)}" title="${escapeHtml(tooltip)}"${running(key) || !inWindow ? " disabled" : ""}>${text}</button>`
+  return `<button type="button" class="push-button${inWindow ? "" : " elsewhere"}" data-run="${command}"${overwrite ? " data-overwrite" : ""} data-for="${escapeHtml(key)}" title="${escapeHtml(tooltip)}"${running(key) || !inWindow ? " disabled" : ""}>${text}</button>`
 }
 
 /** The Push button for one PR, which pushes the ones below it too */
@@ -262,12 +276,45 @@ function runResult(key: string): string {
 const problemBlock = (p: Status["problems"][number]) =>
   `<pre class="problem">${formatMessage(p.message)}</pre>`
 
-/** jjack's problems with `tip`, or with the whole file for null */
-const problems = (tip: string | null) =>
+/** jjack's problems with `pr`, or with the whole file for null. A title or
+ * body changed on both sides is drawn as a choice, since it isn't an error. */
+const problems = (pr: Pr | null) =>
   (status?.problems ?? [])
-    .filter((p) => p.tip === tip)
-    .map(problemBlock)
+    .filter((p) => p.tip === (pr?.tip ?? null))
+    .map((p) => (pr && p.code === "text_changed_both" ? textChoice(pr) : problemBlock(p)))
     .join("")
+
+/** For a PR whose title or body changed both in the stack file and on GitHub
+ * since the last push: which of them differ, once GitHub's side has loaded,
+ * and a button for each side. The file's side is a push, with the message
+ * from the push bar's field. GitHub's side is written into the file. */
+function textChoice(pr: Pr): string {
+  const gh = github[pr.tip]
+  const title = !!gh && gh.title !== pr.title
+  const body = !!gh && gh.body !== pr.bodyText
+  const parts =
+    title && body
+      ? "title and body were"
+      : title
+        ? "title was"
+        : body
+          ? "body was"
+          : "title or body was"
+  const useFile = runButton(
+    "submit",
+    pr.tip,
+    "Use the file's",
+    `jjack submit stack.json --upto ${pr.tip} --overwrite-github: push this PR and the ones below it, replacing titles and bodies edited on GitHub with the file's`,
+    true,
+  )
+  const takeGithub = runButton(
+    "take",
+    pr.tip,
+    "Take GitHub's",
+    "Write GitHub's title and body into the file, replacing the ones there",
+  )
+  return `<div class="text-choice"><span>The ${parts} edited both here and on GitHub since the last push.</span>${useFile}${takeGithub}</div>`
+}
 
 /** How a commit still to push differs from what jjack last pushed: new,
  * only rebased, or changed */
@@ -331,11 +378,16 @@ function toPushText(pr: Pr): string {
   return `↑ ${kinds.length} to push: ${parts.join(", ")}`
 }
 
-/** The bar for a PR on GitHub with something to push, or nothing */
+/** The bar for a PR on GitHub with something to push, or nothing. When its
+ * title or body changed on both sides, the choice has the button that pushes,
+ * with the message in the bar's field. */
 function pushBar(pr: Pr): string {
   if (pr.pr === null || !needsPush(pr)) return ""
   const below = pr.pushed && pr.unpushed < pr.commits.length
-  return `<span>${toPushText(pr)}</span>${messageField(pr.n, pr.tip)}${prPushButton(pr)}${below ? '<span class="pushed">pushed ↓</span>' : ""}`
+  const choosing = status?.problems.some(
+    (p) => p.tip === pr.tip && p.code === "text_changed_both",
+  )
+  return `<span>${toPushText(pr)}</span>${messageField(pr.n, pr.tip)}${choosing ? "" : prPushButton(pr)}${below ? '<span class="pushed">pushed ↓</span>' : ""}`
 }
 
 /** The stack's PRs as last drawn, for what a push sends */
@@ -506,7 +558,7 @@ function prCard(pr: Pr, gh: GithubPr | undefined): string {
         )
       : ""
   const meta = `<div class="pr-meta">${gh ? githubLead(gh) : ""}${body}${fresh}${land}${tipLine(pr)}${merged}${stack}${plannedNote(pr)}</div>
-    ${problems(pr.tip)}${namingError(pr.tip)}${runResult(pr.tip)}`
+    ${problems(pr)}${namingError(pr.tip)}${runResult(pr.tip)}`
   const bar = pushBar(pr)
   // Folded, the bar for its commits still to push stands in for them
   if (collapsed)
@@ -761,12 +813,14 @@ main.addEventListener("click", (e) => {
   redraw()
 })
 
-// A Push, Land, or Sync button: the server asks the user in a sheet, and
-// runs jjack if they say so. The stack redraws by itself after, since jjack
-// writes the stack file.
+// A Push, Land, or Sync button, or a choice of a PR's title and body: the
+// server asks the user in a sheet and runs jjack or takes GitHub's if they
+// say so. Either writes the stack file or a body file, so the stack redraws
+// by itself after.
 main.addEventListener("click", async (e) => {
   const button = (e.target as Element).closest<HTMLButtonElement>("button[data-run]")
-  const command = button?.dataset.run as Command | undefined
+  const command = button?.dataset.run as Action | undefined
+  const overwrite = button?.dataset.overwrite !== undefined
   const key = button?.dataset.for
   if (!command || key === undefined || !threadUrl || running(key)) return
   const message =
@@ -776,11 +830,15 @@ main.addEventListener("click", async (e) => {
   redraw()
   let result: RunResult | null
   try {
-    const res = await post("jjack", {
-      command,
-      tip: key === ALL ? null : key,
-      message: message.trim(),
-    })
+    const res =
+      command === "take"
+        ? await post("take-github", { tip: key })
+        : await post("jjack", {
+            command,
+            tip: key === ALL ? null : key,
+            message: message.trim(),
+            overwrite,
+          })
     if (res.ok) {
       const { done, output }: { done: boolean; output: string } = await res.json()
       result = done ? { ok: true, text: output } : null

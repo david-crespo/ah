@@ -1,7 +1,8 @@
 // A stack's page as a page app (views/page/app.ts): its PRs from jj, from
-// GitHub, and from jjack, its Body buttons, its Push, Land, and Sync buttons
-// and its naming of branches (jjack.ts), and the drafts of the push messages
-// and branch names (message.ts), all under the page's _ah/. And a watch on
+// GitHub, and from jjack, its Body buttons, its Push, Land, and Sync buttons,
+// its naming of branches, and its taking of titles and bodies from GitHub
+// (jjack.ts), and the drafts of the push messages and branch names
+// (message.ts), all under the page's _ah/. And a watch on
 // its repo's operations, so the page reads its stack again after each one,
 // and whenever the stack file or a PR's body is saved. Its diff buttons open
 // skepsis through views/skepsis/app.ts.
@@ -12,7 +13,14 @@ import { noStore } from "../page/routes.ts"
 import { ensureBody, readStack, STACK_FILE, stackOpsDir } from "./data.ts"
 import { type GhRun, ghRun, readGithub } from "./github.ts"
 import { type AiRun, aiRun, draftBranch, draftMessage } from "./message.ts"
-import { type Jjack, jjackLibrary, nameBranch, readStatus, runJjack } from "./jjack.ts"
+import {
+  type Jjack,
+  jjackLibrary,
+  nameBranch,
+  readStatus,
+  runJjack,
+  takeGithub,
+} from "./jjack.ts"
 
 const json = (data: unknown) => Response.json(data, { headers: noStore })
 const failed = (e: Error) => new Response(e.message, { status: 500 })
@@ -43,6 +51,11 @@ export function stackApp(
         const page = new URL("..", req.url)
         const body: unknown = await req.json().catch(() => null)
         return await runJjack(path, page, body, confirm, jjack).catch(failed)
+      }
+      if (sub === "_ah/take-github" && req.method === "POST") {
+        const page = new URL("..", req.url)
+        const body: unknown = await req.json().catch(() => null)
+        return await takeGithub(path, page, body, confirm, gh).catch(failed)
       }
       if (sub === "_ah/push-message" && req.method === "POST") {
         const { tip }: { tip?: unknown } = await req.json().catch(() => ({}))
