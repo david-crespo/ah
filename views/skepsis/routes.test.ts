@@ -41,13 +41,14 @@ const spec = (rev: string): DiffSpec => ({
   page: "/repo/stack/index.html",
 })
 const noAgent = () => null
+const noText = () => Promise.reject(new Error("no PR text diffs here"))
 const rest = (path: string) => path.slice("/view/skepsis/".length)
 const get = (view: SkepsisView, path: string, init?: RequestInit) =>
   view.handle(new Request(`http://127.0.0.1:7420${path}`, init), rest(path).split("?")[0])
 
 test("a diff's page is served at the id open gives, and nothing else is", async () => {
   const { create } = fake()
-  const view = new SkepsisView(async () => {}, noAgent, create)
+  const view = new SkepsisView(async () => {}, noAgent, noText, create)
   const path = await view.open(spec("@"))
   expect(path).toMatch(/^\/view\/skepsis\/skepsis~[\w-]+~[\w-]+\/$/)
   expect((await get(view, path)).status).toBe(200)
@@ -63,7 +64,7 @@ test("a diff's page is served at the id open gives, and nothing else is", async 
 
 test("the app sees its own path, the query, and the body", async () => {
   const { create } = fake()
-  const view = new SkepsisView(async () => {}, noAgent, create)
+  const view = new SkepsisView(async () => {}, noAgent, noText, create)
   const path = await view.open(spec("@"))
   const res = await get(view, `${path}api/send?x=1`, { method: "POST", body: "hi" })
   expect(await res.json()).toEqual({
@@ -80,6 +81,7 @@ test("the same diff has the same id and one app, and its Send goes to send", asy
   const view = new SkepsisView(
     async (s, text) => void sent.push([s, text]),
     noAgent,
+    noText,
     create,
   )
   expect(await view.open(spec("@"))).toBe(await view.open(spec("@")))
@@ -91,7 +93,7 @@ test("the same diff has the same id and one app, and its Send goes to send", asy
 
 test("a range's diff passes from, to, and interdiff on as skepsis takes them", async () => {
   const { made, create } = fake()
-  const view = new SkepsisView(async () => {}, noAgent, create)
+  const view = new SkepsisView(async () => {}, noAgent, noText, create)
   const range = { from: "a", to: "b", interdiff: true }
   await view.open({ ...spec("@"), diff: range })
   expect(made[0]).toMatchObject({ vcs: "jj", ...range })
@@ -100,7 +102,7 @@ test("a range's diff passes from, to, and interdiff on as skepsis takes them", a
 
 test("the 17th diff forgets the one used longest ago, which comes back on its next request", async () => {
   const { made, create } = fake()
-  const view = new SkepsisView(async () => {}, noAgent, create)
+  const view = new SkepsisView(async () => {}, noAgent, noText, create)
   const paths = []
   for (let i = 0; i < 17; i++) paths.push(await view.open(spec(`r${i}`)))
   expect(made).toHaveLength(17)
@@ -116,7 +118,7 @@ test("the 17th diff forgets the one used longest ago, which comes back on its ne
 
 test("a diff that fails isn't kept", async () => {
   const { made, create, failing } = fake()
-  const view = new SkepsisView(async () => {}, noAgent, create)
+  const view = new SkepsisView(async () => {}, noAgent, noText, create)
   failing(true)
   await expect(view.open(spec("nope"))).rejects.toThrow("no such revision")
   failing(false)
@@ -134,7 +136,7 @@ test("with skepsis itself, a jj repo's diff loads", async () => {
   execFileSync("jj", ["git", "init", repo])
   writeFileSync(join(repo, "a.txt"), "hello\n")
   jj("describe", "-m", "Add a")
-  const view = new SkepsisView(async () => {}, noAgent)
+  const view = new SkepsisView(async () => {}, noAgent, noText)
   const path = await view.open({
     cwd: repo,
     diff: { revisions: "@" },
@@ -155,6 +157,7 @@ test("POST /view/skepsis/open mints a diff URL for ah tool diff", async () => {
   const view = new SkepsisView(
     async (s, text) => void sent.push([s, text]),
     (binding) => resolveBinding(directory, binding),
+    noText,
     create,
   )
   const open = (body: unknown) =>
@@ -202,4 +205,71 @@ test("POST /view/skepsis/open mints a diff URL for ah tool diff", async () => {
   expect(both.status).toBe(400)
   expect(await both.text()).toBe("rev can't be combined with from, to, or interdiff")
   expect((await open({ cwd: "/repo", address: { harness: "nope" } })).status).toBe(400)
+})
+
+test("a PR text diff is made from the label and patch the stack gives, and sends as a page's does", async () => {
+  const { made, create } = fake()
+  const sent: [DiffSpec, string][] = []
+  const asked: string[][] = []
+  const patch = async () => ""
+  const view = new SkepsisView(
+    async (s, text) => void sent.push([s, text]),
+    noAgent,
+    async (page, tip) => {
+      asked.push([page, tip])
+      return { label: "#7 title and body: GitHub → one.md", patch }
+    },
+    create,
+  )
+  const text = { cwd: "/repo/notes", page: "/repo/notes/index.html", prText: "one" }
+  const path = await view.open(text)
+  expect(path).not.toBe(await view.open(spec("one")))
+  expect(asked).toEqual([["/repo/notes/index.html", "one"]])
+  expect(made[0]).toEqual({
+    cwd: "/repo/notes",
+    label: "#7 title and body: GitHub → one.md",
+    patch,
+    send: expect.any(Function),
+    guard: false,
+  })
+  await (made[0].send as (p: { prompt: string }) => Promise<void>)({ prompt: "reword" })
+  expect(sent).toEqual([[text, "reword"]])
+})
+
+test("with skepsis itself, a PR text diff loads, and is empty once the texts match", async () => {
+  const notes = join(dir, "notes")
+  let patch = [
+    "--- a/one.md",
+    "+++ b/one.md",
+    "@@ -1,3 +1,3 @@",
+    " # One",
+    " ",
+    "-On GitHub",
+    "+In the file",
+    "",
+  ].join("\n")
+  const view = new SkepsisView(
+    async () => {},
+    noAgent,
+    async () => ({
+      label: "#7 title and body: GitHub → one.md",
+      patch: async () => patch,
+    }),
+  )
+  const path = await view.open({
+    cwd: notes,
+    page: join(notes, "index.html"),
+    prText: "one",
+  })
+  const diff = async () => {
+    const res = await get(view, `${path}api/diff`)
+    expect(res.status).toBe(200)
+    return (await res.json()) as { patch: string }
+  }
+  const before = await diff()
+  expect(before.patch).toContain("diff --git a/one.md b/one.md")
+  expect(before.patch).toContain("+In the file")
+  // As after a push while the page is open
+  patch = ""
+  expect((await diff()).patch).toBe("")
 })

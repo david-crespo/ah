@@ -16,11 +16,13 @@ export type DiffRequest =
   | Record<string, never>
 
 /** A diff to review in `cwd`, the root of a jj workspace; comments go to
- * the agent `page` is bound to, or directly to `agent` */
-export type DiffSpec = { cwd: string; diff: DiffRequest } & (
-  | { page: string }
-  | { agent: AgentId | null }
-)
+ * the agent `page` is bound to, or directly to `agent`. Or a stack page's
+ * diff of the title and body of the PR whose tip is `prText`, from GitHub's
+ * to the stack file's, or the other way with `toGithub`, with paths
+ * relative to `cwd`, the stack file's directory. */
+export type DiffSpec =
+  | ({ cwd: string; diff: DiffRequest } & ({ page: string } | { agent: AgentId | null }))
+  | { cwd: string; page: string; prText: string; toGithub?: true }
 
 export type OpenDiff = (spec: DiffSpec, req: Request) => Promise<Response>
 

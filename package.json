@@ -29,7 +29,7 @@
   },
   "dependencies": {
     "@lydell/node-pty": "^1.2.0-beta.15",
-    "@oxide/skepsis": "0.10.0-canary.124.8020445"
+    "@oxide/skepsis": "file:../../oxide/skepsis"
   },
   "devDependencies": {
     "@asciidoctor/core": "^4.2.1",

@@ -2,10 +2,13 @@
 // each PR jjack has opened, by its number, from one GraphQL query through
 // gh, with the GitHub stack it's in, if any (GitHub's stacked PRs). Kept for
 // a few seconds, since the page asks on every jj operation and gh takes a
-// second or so.
+// second or so. And the diff of a PR's title and body from GitHub's to the
+// stack file's, which skepsis shows.
 
-import { readFile } from "node:fs/promises"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
+import { entryText } from "jjack"
 import { rootFinder } from "../../core/workspace.ts"
 import { jj } from "../../platform/jj.ts"
 import { type Output, run } from "../../platform/proc.ts"
@@ -135,6 +138,60 @@ async function fetchPrs(pagePath: string, gh: GhRun): Promise<GithubPrs> {
       return [[tip, github]]
     }),
   )
+}
+
+/** For the stack's PR with `tip`, the diff of its title and body from
+ * GitHub's to the stack file's, which the page opens in skepsis: its label,
+ * and a function that makes it from the two as they are now, with GitHub's
+ * as readGithub keeps them. With `toGithub` it's from the file's to
+ * GitHub's, for a PR edited only on GitHub, where GitHub's is the newer
+ * text. Each side is `# title`, a blank line, and the
+ * body, with all of it as context. The file is the PR's body file, or the
+ * stack file for a PR whose title is all it has. Rejects for a PR that isn't
+ * in the stack or on GitHub. */
+export async function textDiff(
+  pagePath: string,
+  tip: string,
+  toGithub = false,
+  gh = ghRun,
+): Promise<{ label: string; patch: () => Promise<string> }> {
+  const dir = dirname(pagePath)
+  const entry = async () => {
+    const { prs } = parseStackFile(await readFile(join(dir, STACK_FILE), "utf8"))
+    const found = prs.find((e) => e.tip === tip)
+    if (!found) throw new Error("not a PR in this stack")
+    return found
+  }
+  const github = async () => {
+    const pr = (await readGithub(pagePath, gh))[tip]
+    if (!pr) throw new Error(`${tip} has no PR on GitHub`)
+    return pr
+  }
+  const file = (await entry()).body ?? STACK_FILE
+  const { number } = await github()
+  const markdown = ({ title, body }: { title: string; body: string }) =>
+    `# ${title}\n\n${body}`.trimEnd() + "\n"
+  const patch = async () => {
+    const [{ text }, pr] = await Promise.all([
+      entry().then((e) => entryText(e, dir)),
+      github(),
+    ])
+    const temp = await mkdtemp(join(tmpdir(), "ah-text-diff-"))
+    try {
+      const [from, to] = [join(temp, "from"), join(temp, "to")]
+      const [old, now] = toGithub ? [text, pr] : [pr, text]
+      await Promise.all([writeFile(from, markdown(old)), writeFile(to, markdown(now))])
+      const labels = ["--label", `a/${file}`, "--label", `b/${file}`]
+      const out = await run("diff", ["-U", "1000000", ...labels, from, to])
+      // 1 is for files that differ
+      if (out.code !== 0 && out.code !== 1) throw new Error(`diff failed: ${out.stderr}`)
+      return out.stdout
+    } finally {
+      await rm(temp, { recursive: true, force: true })
+    }
+  }
+  const sides = toGithub ? `${file} → GitHub` : `GitHub → ${file}`
+  return { label: `#${number} title and body: ${sides}`, patch }
 }
 
 /** owner/name of `origin`, or else the first GitHub remote, in

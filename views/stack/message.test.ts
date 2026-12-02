@@ -9,6 +9,8 @@ import { STACK_FILE } from "./data.ts"
 import { branchName } from "./message.ts"
 import { stackApp } from "./routes.ts"
 
+const done = async () => new Response(null, { status: 204 })
+
 let root: string
 let page: string
 const jj = (...args: string[]) =>
@@ -54,13 +56,7 @@ function app(answer: Output) {
     calls.push({ args, input })
     return answer
   }
-  const routes = stackApp(
-    async () => new Response(null, { status: 204 }),
-    undefined,
-    undefined,
-    undefined,
-    ai,
-  )
+  const routes = stackApp(done, done, undefined, undefined, undefined, ai)
   /** What the page's route `sub` answers for `tip` */
   const ask = async (sub: string, tip: string | null) => {
     const req = new Request(`http://127.0.0.1:7521/view/page/stack-1/${sub}`, {

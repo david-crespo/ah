@@ -26,6 +26,8 @@ import type { GhRun } from "./github.ts"
 import { type Jjack, readStatus } from "./jjack.ts"
 import { stackApp } from "./routes.ts"
 
+const done = async () => new Response(null, { status: 204 })
+
 let root: string
 let notes: string
 let file: string
@@ -139,7 +141,7 @@ function app(
     asked.push(q)
     return await answer(q)
   }
-  const routes = stackApp(async () => new Response(null, { status: 204 }), confirm, jjack)
+  const routes = stackApp(done, done, confirm, jjack)
   const run = async (
     command: string,
     tip: string | null,
@@ -378,7 +380,7 @@ test("naming a branch puts a bookmark on the tip's change and makes it the tip, 
       onRemote: name === "on-remote",
     }),
   } as unknown as Jjack
-  const routes = stackApp(async () => new Response(null, { status: 204 }), undefined, jjack)
+  const routes = stackApp(done, done, undefined, jjack)
   const name = async (body: unknown) => {
     const req = new Request("http://127.0.0.1:7521/view/page/stack-1/_ah/name-branch", {
       method: "POST",
@@ -478,12 +480,7 @@ test("Take GitHub's writes GitHub's title and body in the form the entry has, on
     asked.push(q)
     return answer
   }
-  const routes = stackApp(
-    async () => new Response(null, { status: 204 }),
-    confirm,
-    {} as Jjack,
-    gh,
-  )
+  const routes = stackApp(done, done, confirm, {} as Jjack, gh)
   const take = async (tip: string) => {
     const req = new Request("http://127.0.0.1:7521/view/page/stack-1/_ah/take-github", {
       method: "POST",

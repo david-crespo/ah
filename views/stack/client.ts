@@ -31,7 +31,10 @@
 // buttons say so. A PR whose title or body changed both in the stack file
 // and on GitHub since the last push, which jjack won't push, has a choice in
 // place of its Push button: push the file's over GitHub's, or take GitHub's
-// into the file. The server asks in the same sheet for both.
+// into the file. The server asks in the same sheet for both. An open PR
+// whose title or body differs from the file's has a Diff button, which opens
+// the diff from GitHub's to the file's in skepsis: in that choice, or else
+// after the note on what a push does with them.
 //
 // By a PR's tip, when that's a change ID, is its branch, once jjack has
 // said: an open PR's head, or the one a push would open it from. A bookmark
@@ -276,6 +279,25 @@ function runResult(key: string): string {
 const problemBlock = (p: Status["problems"][number]) =>
   `<pre class="problem">${formatMessage(p.message)}</pre>`
 
+/** Whether `pr`'s title or body changed both in the stack file and on
+ * GitHub since the last push, which jjack won't push */
+const choosing = (pr: Pr) =>
+  !!status?.problems.some((p) => p.tip === pr.tip && p.code === "text_changed_both")
+
+/** A button that opens the diff of `pr`'s title and body in skepsis, while
+ * it's open on GitHub and they differ. The diff is from the older text to
+ * the newer: from GitHub's to the file's, or the other way when only
+ * GitHub's was edited since the last push. */
+function textDiffButton(pr: Pr): string {
+  const gh = github[pr.tip]
+  if (gh?.state !== "OPEN" || (gh.title === pr.title && gh.body === pr.bodyText)) return ""
+  const entry = statusOf(pr.tip)
+  const toGithub =
+    !!entry?.keptFromGithub && !entry.actions?.some((a) => a.kind === "update_text")
+  const sides = toGithub ? "the file's to GitHub's" : "GitHub's to the file's"
+  return `<button type="button" class="body-button" data-text-diff="${escapeHtml(pr.tip)}"${toGithub ? " data-to-github" : ""} data-title="Open the diff of the title and body from ${sides} in skepsis">Diff</button>`
+}
+
 /** jjack's problems with `pr`, or with the whole file for null. A title or
  * body changed on both sides is drawn as a choice, since it isn't an error. */
 const problems = (pr: Pr | null) =>
@@ -286,8 +308,9 @@ const problems = (pr: Pr | null) =>
 
 /** For a PR whose title or body changed both in the stack file and on GitHub
  * since the last push: which of them differ, once GitHub's side has loaded,
- * and a button for each side. The file's side is a push, with the message
- * from the push bar's field. GitHub's side is written into the file. */
+ * the Diff button, and a button for each side. The file's side is a push,
+ * with the message from the push bar's field. GitHub's side is written into
+ * the file. */
 function textChoice(pr: Pr): string {
   const gh = github[pr.tip]
   const title = !!gh && gh.title !== pr.title
@@ -313,7 +336,7 @@ function textChoice(pr: Pr): string {
     "Take GitHub's",
     "Write GitHub's title and body into the file, replacing the ones there",
   )
-  return `<div class="text-choice"><span>The ${parts} edited both here and on GitHub since the last push.</span>${useFile}${takeGithub}</div>`
+  return `<div class="text-choice"><span>The ${parts} edited both here and on GitHub since the last push.</span>${textDiffButton(pr)}${useFile}${takeGithub}</div>`
 }
 
 /** How a commit still to push differs from what jjack last pushed: new,
@@ -384,10 +407,7 @@ function toPushText(pr: Pr): string {
 function pushBar(pr: Pr): string {
   if (pr.pr === null || !needsPush(pr)) return ""
   const below = pr.pushed && pr.unpushed < pr.commits.length
-  const choosing = status?.problems.some(
-    (p) => p.tip === pr.tip && p.code === "text_changed_both",
-  )
-  return `<span>${toPushText(pr)}</span>${messageField(pr.n, pr.tip)}${choosing ? "" : prPushButton(pr)}${below ? '<span class="pushed">pushed ↓</span>' : ""}`
+  return `<span>${toPushText(pr)}</span>${messageField(pr.n, pr.tip)}${choosing(pr) ? "" : prPushButton(pr)}${below ? '<span class="pushed">pushed ↓</span>' : ""}`
 }
 
 /** The stack's PRs as last drawn, for what a push sends */
@@ -504,14 +524,14 @@ const namingError = (tip: string) => {
   return error ? `<pre class="problem">${formatMessage(error)}</pre>` : ""
 }
 
-/** What submit would do for `pr` that its buttons and bar don't say. A title
- * or body it would leave as edited on GitHub goes unsaid, since nothing
- * changes. */
+/** What submit would do for `pr` that its buttons and bar don't say, and a
+ * title or body it would keep as edited on GitHub */
 function plannedNote(pr: Pr): string {
   const entry = statusOf(pr.tip)
   const rest = (entry?.actions ?? [])
     .filter((a) => a.kind !== "push" && a.kind !== "open")
     .map((a) => (a.kind === "update_text" ? `${a.text} on GitHub` : a.text))
+  if (entry?.keptFromGithub) rest.push(`keep the ${entry.keptFromGithub} edited on GitHub`)
   return rest.length ? note(`jjack submit will ${rest.join(", ")}`, "warn") : ""
 }
 
@@ -557,7 +577,7 @@ function prCard(pr: Pr, gh: GithubPr | undefined): string {
           `jjack land stack.json --upto ${pr.tip}: squash-merge this PR and the ones below it, then sync the stack`,
         )
       : ""
-  const meta = `<div class="pr-meta">${gh ? githubLead(gh) : ""}${body}${fresh}${land}${tipLine(pr)}${merged}${stack}${plannedNote(pr)}</div>
+  const meta = `<div class="pr-meta">${gh ? githubLead(gh) : ""}${body}${fresh}${land}${tipLine(pr)}${merged}${stack}${plannedNote(pr)}${choosing(pr) ? "" : textDiffButton(pr)}</div>
     ${problems(pr)}${namingError(pr.tip)}${runResult(pr.tip)}`
   const bar = pushBar(pr)
   // Folded, the bar for its commits still to push stands in for them
@@ -758,15 +778,19 @@ document.addEventListener("toggle", drawGraph, true)
 addEventListener("resize", drawGraph)
 void document.fonts?.ready.then(drawGraph)
 
-const BUTTONS = "button[data-diff], button[data-body]"
+const BUTTONS = "button[data-diff], button[data-body], button[data-text-diff]"
 /** Each button's request while it's out ("busy"), or the error it failed
- * with, by its data-diff or data-body, so a redraw keeps them */
+ * with, by requestKey, so a redraw keeps them */
 const requests = new Map<string, string>()
+/** A button's data-diff or data-body, or its data-text-diff marked apart
+ * from the same PR's Body button */
+const requestKey = ({ dataset: d }: HTMLButtonElement) =>
+  d.diff ?? d.body ?? `text:${d.textDiff}`
 
 function paintButtons() {
   for (const button of main.querySelectorAll<HTMLButtonElement>(BUTTONS)) {
-    const { diff, body } = button.dataset
-    const state = requests.get((diff ?? body)!)
+    const { diff } = button.dataset
+    const state = requests.get(requestKey(button))
     button.classList.toggle("busy", state === "busy")
     button.classList.toggle("failed", !!state && state !== "busy")
     button.title =
@@ -776,24 +800,26 @@ function paintButtons() {
   }
 }
 
-// A diff stat: the server starts skepsis on the diff, or shows the one
-// already running. A PR's Body button: the server opens its body's doc page.
-// On another device, this tab goes to either.
+// A diff stat or a PR's Diff button: the server starts skepsis on the diff,
+// or shows the one already running. A PR's Body button: the server opens its
+// body's doc page. On another device, this tab goes to either.
 main.addEventListener("click", async (e) => {
   const button = (e.target as Element).closest<HTMLButtonElement>(BUTTONS)
   if (!button) return
   // In a commit's line, the click shouldn't also open it
   e.preventDefault()
-  const { diff, body } = button.dataset
-  const key = (diff ?? body)!
+  const { diff, body, textDiff } = button.dataset
+  const key = requestKey(button)
   if (!threadUrl || requests.get(key) === "busy") return
   requests.set(key, "busy")
   paintButtons()
   let error = ""
   try {
     await openPage(
-      new URL(diff ? "skepsis" : "pr-body", threadUrl),
-      diff ? JSON.parse(diff) : { tip: body },
+      new URL(diff ? "skepsis" : textDiff ? "text-diff" : "pr-body", threadUrl),
+      diff
+        ? JSON.parse(diff)
+        : { tip: body ?? textDiff, toGithub: "toGithub" in button.dataset },
     )
   } catch (e) {
     error = (e as Error).message

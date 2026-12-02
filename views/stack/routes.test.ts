@@ -10,7 +10,7 @@ import { STACK_FILE } from "./data.ts"
 import { stackApp } from "./routes.ts"
 
 const done = async () => new Response(null, { status: 204 })
-const app = stackApp(done)
+const app = stackApp(done, done)
 
 test("a stack's page is told its data changed, and to reload for anything else", async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "ah-live-")))
@@ -79,10 +79,12 @@ test("a PR's Body button opens a window, or remotely gives its Tailscale URL", a
   )
   const opened: string[] = []
   const present = presenter({ api: 7420, pages: 7421 })
-  const app = stackApp((path, _agent, req) =>
-    present(req, "api", `/${basename(path)}`, async () => {
-      opened.push(path)
-    }),
+  const app = stackApp(
+    (path, _agent, req) =>
+      present(req, "api", `/${basename(path)}`, async () => {
+        opened.push(path)
+      }),
+    done,
   )
   const post = (host: string) =>
     app.routes(
@@ -104,4 +106,28 @@ test("a PR's Body button opens a window, or remotely gives its Tailscale URL", a
   } finally {
     rmSync(root, { recursive: true })
   }
+})
+
+test("a PR's Diff button opens its title and body diff in skepsis", async () => {
+  const opened: unknown[] = []
+  const app = stackApp(done, async (spec) => {
+    opened.push(spec)
+    return Response.json({ url: "/view/skepsis/x/" })
+  })
+  const post = (body: unknown) =>
+    app.routes(
+      "_ah/text-diff",
+      new Request("http://127.0.0.1/", { method: "POST", body: JSON.stringify(body) }),
+      "/repo/notes/index.html",
+      null,
+    )
+  expect(await (await post({ tip: "one" }))?.json()).toEqual({ url: "/view/skepsis/x/" })
+  expect(opened).toEqual([
+    { cwd: "/repo/notes", page: "/repo/notes/index.html", prText: "one" },
+  ])
+  // From the file's to GitHub's, for a PR edited only on GitHub
+  await post({ tip: "one", toGithub: true })
+  expect(opened[1]).toMatchObject({ prText: "one", toGithub: true })
+  expect((await post({ tip: 1 }))?.status).toBe(400)
+  expect(opened).toHaveLength(2)
 })

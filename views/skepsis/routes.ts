@@ -3,9 +3,12 @@
 // which the pages port is there to keep agents' html pages from doing. The
 // id is signed (subjects/id.ts) and holds the diff: the directory, the
 // revisions, and the page whose agent gets the comments, or the agent
-// itself (app.ts), so there's no table of diffs to keep. Each diff's app (skepsis's createApp) is made on
-// the first request for its id and kept among the 16 used last; a forgotten
-// one's page keeps working, since its next request makes it again.
+// itself (app.ts), so there's no table of diffs to keep. A stack page's PR
+// text diff has no revisions: its id holds the PR's tip, and the patch
+// comes from the function the server gives (PrText). Each diff's app
+// (skepsis's createApp) is made on the first request for its id and kept
+// among the 16 used last; a forgotten one's page keeps working, since its
+// next request makes it again.
 
 import { isAbsolute } from "node:path"
 import { type App, type AppOptions, createApp } from "@oxide/skepsis"
@@ -21,23 +24,36 @@ const KEEP = 16
 
 const notFound = () => new Response("not found", { status: 404 })
 
+/** For the PR with `tip` in the stack next to `page`, the diff of its title
+ * and body from GitHub's to the stack file's, or the other way with
+ * `toGithub`: the label skepsis shows for it, and a function that makes the
+ * diff as it is now */
+export type PrText = (
+  page: string,
+  tip: string,
+  toGithub?: boolean,
+) => Promise<{ label: string; patch: () => Promise<string> }>
+
 export class SkepsisView {
   #send: (spec: DiffSpec, text: string) => Promise<void>
   #resolve: (binding: AgentBinding) => AgentId | null
+  #prText: PrText
   #create: (opts: AppOptions) => Promise<App>
   /** By id, the one used last at the end */
   #apps = new Map<string, Promise<App>>()
 
   /** `send` takes the comments a diff's Send button sends, `resolve` finds
-   * the agent `ah tool diff` binds a diff to, and `create` stands in for
-   * skepsis's in tests */
+   * the agent `ah tool diff` binds a diff to, `prText` makes a PR text
+   * diff, and `create` stands in for skepsis's in tests */
   constructor(
     send: (spec: DiffSpec, text: string) => Promise<void>,
     resolve: (binding: AgentBinding) => AgentId | null,
+    prText: PrText,
     create: (opts: AppOptions) => Promise<App> = createApp,
   ) {
     this.#send = send
     this.#resolve = resolve
+    this.#prText = prText
     this.#create = create
   }
 
@@ -91,14 +107,19 @@ export class SkepsisView {
     let app = this.#apps.get(id)
     this.#apps.delete(id)
     if (!app) {
-      const { cwd, diff } = spec
-      app = this.#create({
-        cwd,
-        vcs: "jj",
-        ...diff,
-        send: (payload) => this.#send(spec, payload.prompt),
-        guard: false,
-      })
+      // A PR text diff is made again each time the page checks for changes
+      const diff = async (): Promise<AppOptions> =>
+        "prText" in spec
+          ? await this.#prText(spec.page, spec.prText, spec.toGithub)
+          : { vcs: "jj", ...spec.diff }
+      app = diff().then((options) =>
+        this.#create({
+          cwd: spec.cwd,
+          ...options,
+          send: (payload) => this.#send(spec, payload.prompt),
+          guard: false,
+        }),
+      )
       // A diff that failed, perhaps for a revision that's there later, is
       // tried again next time
       app.catch(() => {

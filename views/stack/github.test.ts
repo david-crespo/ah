@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, test, vi } from "vitest"
 import { STACK_FILE } from "./data.ts"
-import { githubRepo, readGithub, summarizeChecks } from "./github.ts"
+import { githubRepo, readGithub, summarizeChecks, textDiff } from "./github.ts"
 
 // gh, faked: each call's arguments, and what it answers; jj runs for real
 const gh = vi.hoisted(() => ({
@@ -110,6 +110,87 @@ test("readGithub has no PRs, and no error, for a repo with no GitHub remote", as
     const prs = [{ tip: "one", pr: 1 }]
     writeFileSync(join(dir, STACK_FILE), JSON.stringify({ title: "Stack", prs }))
     expect(await readGithub(join(dir, "index.html"))).toEqual({})
+  } finally {
+    rmSync(dir, { recursive: true })
+  }
+})
+
+test("textDiff diffs a PR's title and body from GitHub's to the file's", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "ah-stack-github-")))
+  try {
+    execFileSync("jj", ["git", "init"], { cwd: dir, stdio: "pipe" })
+    execFileSync("jj", ["git", "remote", "add", "origin", "https://github.com/o/r"], {
+      cwd: dir,
+      stdio: "pipe",
+    })
+    // A body file with a heading, a title key with no body file, and a PR
+    // not on GitHub yet
+    const prs = [
+      { tip: "one", body: "one.md", pr: 7 },
+      { tip: "bare", title: "Bare", pr: 8 },
+      { tip: "fresh", title: "Fresh" },
+    ]
+    writeFileSync(join(dir, STACK_FILE), JSON.stringify({ prs }))
+    writeFileSync(join(dir, "one.md"), "# One\n\nThe body\nin the file\n")
+    const node = (number: number, title: string, body: string) => ({
+      number,
+      url: "",
+      state: "OPEN",
+      isDraft: false,
+      title,
+      body,
+      reviewDecision: null,
+      commits: { nodes: [] },
+    })
+    gh.calls = []
+    gh.answer = () =>
+      JSON.stringify({
+        data: {
+          repository: {
+            p0: node(7, "One", "The body\r\non GitHub\r\n"),
+            p1: node(8, "Bare on GitHub", ""),
+          },
+        },
+      })
+    const page = join(dir, "index.html")
+    const one = await textDiff(page, "one")
+    expect(one.label).toBe("#7 title and body: GitHub → one.md")
+    expect(await one.patch()).toBe(
+      [
+        "--- a/one.md",
+        "+++ b/one.md",
+        "@@ -1,4 +1,4 @@",
+        " # One",
+        " ",
+        " The body",
+        "-on GitHub",
+        "+in the file",
+        "",
+      ].join("\n"),
+    )
+    // The other way, for a PR edited only on GitHub
+    const back = await textDiff(page, "one", true)
+    expect(back.label).toBe("#7 title and body: one.md → GitHub")
+    expect(await back.patch()).toContain("-in the file\n+on GitHub\n")
+    // The file is read again each time, and GitHub's is kept
+    writeFileSync(join(dir, "one.md"), "# One\n\nThe body\non GitHub\n")
+    expect(await one.patch()).toBe("")
+    expect(gh.calls).toHaveLength(1)
+    // A title with no body file is in the stack file
+    const bare = await textDiff(page, "bare")
+    expect(bare.label).toBe("#8 title and body: GitHub → stack.json")
+    expect(await bare.patch()).toBe(
+      [
+        "--- a/stack.json",
+        "+++ b/stack.json",
+        "@@ -1 +1 @@",
+        "-# Bare on GitHub",
+        "+# Bare",
+        "",
+      ].join("\n"),
+    )
+    await expect(textDiff(page, "fresh")).rejects.toThrow("fresh has no PR on GitHub")
+    await expect(textDiff(page, "other")).rejects.toThrow("not a PR in this stack")
   } finally {
     rmSync(dir, { recursive: true })
   }

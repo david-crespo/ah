@@ -37,6 +37,7 @@ import { PageBackend } from "./views/page/routes.ts"
 import { pageScripts, workstreamOpener } from "./views/page/upgrade.ts"
 import { type OpenFile, presenter } from "./views/page/app.ts"
 import { stackApp } from "./views/stack/routes.ts"
+import { textDiff } from "./views/stack/github.ts"
 import { diffApp, type OpenDiff } from "./views/skepsis/app.ts"
 import { SkepsisView } from "./views/skepsis/routes.ts"
 import { resolveBinding } from "./subjects/files/routes.ts"
@@ -243,10 +244,10 @@ async function serve(port: number) {
       showPage("window", new URL(href), path, views),
     )
   }
-  // A page's diff buttons, like a stack page's diff stats: the diff in
-  // skepsis, whose comments go to the agent the page is bound to when
-  // they're sent. Its URL is the same for
-  // the same diff, so a second click brings the first window forward.
+  // A page's diff buttons, like a stack page's diff stats and its PRs' Diff
+  // buttons for their titles and bodies: the diff in skepsis, whose comments
+  // go to the agent the page is bound to when they're sent. Its URL is the
+  // same for the same diff, so a second click brings the first window forward.
   const skepsisView = new SkepsisView(
     (spec, text) =>
       core.sendTo(
@@ -255,6 +256,7 @@ async function serve(port: number) {
         spec.cwd,
       ),
     (binding) => resolveBinding(core.directory, binding),
+    textDiff,
   )
   const openDiff: OpenDiff = async (spec, req) =>
     await present(req, "api", await skepsisView.open(spec), (url) =>
@@ -266,7 +268,7 @@ async function serve(port: number) {
     core.directory,
     core.trackers,
     [
-      stackApp(openFile),
+      stackApp(openFile, openDiff),
       homeApp(() => core.agents(), openFile),
       diffApp(openDiff),
       noteApp(openFile),

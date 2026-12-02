@@ -5,11 +5,14 @@
 // (message.ts), all under the page's _ah/. And a watch on
 // its repo's operations, so the page reads its stack again after each one,
 // and whenever the stack file or a PR's body is saved. Its diff buttons open
-// skepsis through views/skepsis/app.ts.
+// skepsis through views/skepsis/app.ts, and its Diff buttons for a PR's
+// title and body (github.ts) at its _ah/text-diff.
 
+import { dirname } from "node:path"
 import { type Confirm, confirmInWindow } from "../../platform/ask.ts"
 import type { OpenFile, PageApp } from "../page/app.ts"
 import { noStore } from "../page/routes.ts"
+import type { OpenDiff } from "../skepsis/app.ts"
 import { ensureBody, readStack, STACK_FILE, stackOpsDir } from "./data.ts"
 import { type GhRun, ghRun, readGithub } from "./github.ts"
 import { type AiRun, aiRun, draftBranch, draftMessage } from "./message.ts"
@@ -25,10 +28,12 @@ import {
 const json = (data: unknown) => Response.json(data, { headers: noStore })
 const failed = (e: Error) => new Response(e.message, { status: 500 })
 
-/** `openDoc` opens a PR's body. `confirm`, `jjack`, `gh`, and `ai` are for
- * tests, which answer the sheet and stand in for jjack, gh, and ai. */
+/** `openDoc` opens a PR's body, and `openDiff` the diff of its title and
+ * body from GitHub's to the file's. `confirm`, `jjack`, `gh`, and `ai` are
+ * for tests, which answer the sheet and stand in for jjack, gh, and ai. */
 export function stackApp(
   openDoc: OpenFile,
+  openDiff: OpenDiff,
   confirm: Confirm = confirmInWindow,
   jjack: Jjack = jjackLibrary,
   gh: GhRun = ghRun,
@@ -45,6 +50,16 @@ export function stackApp(
         const body = typeof tip === "string" ? await ensureBody(path, tip) : null
         if (!body) return new Response("not a PR in this stack", { status: 404 })
         return await openDoc(body, agent, req).catch(failed)
+      }
+      if (sub === "_ah/text-diff" && req.method === "POST") {
+        const { tip, toGithub }: { tip?: unknown; toGithub?: unknown } = await req
+          .json()
+          .catch(() => ({}))
+        if (typeof tip !== "string") return new Response("bad tip", { status: 400 })
+        const spec = { cwd: dirname(path), page: path, prText: tip }
+        return await openDiff(toGithub === true ? { ...spec, toGithub } : spec, req).catch(
+          failed,
+        )
       }
       if (sub === "_ah/jjack" && req.method === "POST") {
         // The page's own URL, which its window was opened at

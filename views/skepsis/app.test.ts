@@ -127,7 +127,7 @@ test("a remote diff request gets its Tailscale URL instead of opening a window",
     present(
       req,
       "api",
-      `/diff/${"revisions" in spec.diff ? spec.diff.revisions : ""}/`,
+      `/diff/${"diff" in spec && "revisions" in spec.diff ? spec.diff.revisions : ""}/`,
       async (url) => {
         opened.push(url)
       },
