@@ -15,6 +15,8 @@ function showToast(msg: string) {
 
 type Captured = {
   selection: string
+  /** The selection as the browser would copy it, with its line breaks */
+  copied: string
   prefix: string
   suffix: string
   embed?: string
@@ -57,6 +59,7 @@ export function setUpSelectionComments(
     const embed = anchorEl?.closest<HTMLElement>(".gh-embed")?.dataset.src
     return {
       selection: range.toString(),
+      copied: sel.toString(),
       embed,
       prefix: before.toString().slice(-60),
       suffix: after.toString().slice(0, 60),
@@ -110,8 +113,16 @@ export function setUpSelectionComments(
   }
 
   // Focusing the comment box clears the browser's native Selection, though the
-  // CSS Highlight remains visible. Restore the captured range so the native
-  // context menu recognizes selected text and offers actions such as Copy.
+  // CSS Highlight remains visible. So ⌘C in the box, with nothing selected
+  // there, copies the captured text.
+  commentText.addEventListener("copy", (e) => {
+    if (!captured || commentText.selectionStart !== commentText.selectionEnd) return
+    e.clipboardData?.setData("text/plain", captured.copied)
+    e.preventDefault()
+  })
+
+  // And a right-click restores the captured range, so the native context
+  // menu recognizes selected text and offers actions such as Copy.
   content.addEventListener("contextmenu", (e) => {
     if (!captured || !(e.target instanceof Node) || !content.contains(e.target)) return
     const selection = window.getSelection()
@@ -125,6 +136,9 @@ export function setUpSelectionComments(
     "pointerdown",
     (e) => {
       lastPointerType = e.pointerType
+      // A right-click or Control-click opens the context menu, which needs
+      // the captured selection
+      if (e.button !== 0 || e.ctrlKey) return
       if (
         !popover.contains(e.target as Node) &&
         !conversation.element.contains(e.target as Node) &&
