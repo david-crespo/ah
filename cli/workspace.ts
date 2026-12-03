@@ -17,8 +17,11 @@ import type { Outdated } from "../core/upgrades.ts"
 
 interface WorkspaceView {
   root: WorkspaceRoot
-  /** The Rex tabs on it */
-  tabs: { id: string; title: string }[]
+  /**
+   * The Rex tabs on it. A tab is on the workspace most of its panes are in,
+   * so `cwds`, each pane's directory, can include ones outside it.
+   */
+  tabs: { id: string; session: string; title: string; cwds: string[] }[]
   /** What the agent in those tabs that reported last is doing */
   summary: string | null
   /** Its current tracker */
@@ -32,10 +35,13 @@ async function workspaces(): Promise<WorkspaceView[]> {
   if (!rex) return []
   const registry = loadRegistry() ?? emptyRegistry()
   const rootOf = rootFinder()
-  const byRoot = new Map<WorkspaceRoot, Tab[]>()
-  for (const tab of rex.sessions.flatMap((s) => s.tabs)) {
-    const root = tabRoot(tab, rootOf)
-    if (root) byRoot.set(root, [...(byRoot.get(root) ?? []), tab])
+  const byRoot = new Map<WorkspaceRoot, (Tab & { session: string })[]>()
+  for (const session of rex.sessions) {
+    for (const tab of session.tabs) {
+      const root = tabRoot(tab, rootOf)
+      if (root)
+        byRoot.set(root, [...(byRoot.get(root) ?? []), { ...tab, session: session.id }])
+    }
   }
   const agents = [...registry.agents.values()].toSorted((a, b) => b.updatedAt - a.updatedAt)
   return [...byRoot].map(([root, tabs]) => {
@@ -43,7 +49,12 @@ async function workspaces(): Promise<WorkspaceView[]> {
     const agent = agents.find((a) => a.summary && blocks.has(blockOf(a) ?? ""))
     return {
       root,
-      tabs: tabs.map((t) => ({ id: t.id, title: t.name })),
+      tabs: tabs.map((t) => ({
+        id: t.id,
+        session: t.session,
+        title: t.name,
+        cwds: t.blocks.map((b) => b.cwd),
+      })),
       summary: agent?.summary ?? null,
       tracker: registry.trackers.get(root)?.current ?? null,
     }
@@ -62,7 +73,10 @@ workspace
   .description(
     "List workspaces with a tab open in Rex, showing each one's root and what its agent is doing.",
   )
-  .option("--json", "Print JSON, with each one's tabs and current tracker")
+  .option(
+    "--json",
+    "Print JSON, with each one's tabs, their panes' directories, and current tracker",
+  )
   .action(async ({ json }) => {
     const list = await workspaces()
     if (json) return console.log(JSON.stringify(list, null, 2))
