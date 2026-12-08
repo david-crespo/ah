@@ -6,9 +6,9 @@
 
 import { spawn } from "node:child_process"
 import { mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { isRecord } from "./guards.ts"
-import { ahStateDir, rotateLog } from "./paths.ts"
+import { ahStateDir, makeStateDir, rotateLog } from "./paths.ts"
 import { run } from "./proc.ts"
 import type { RexHealth } from "./rex.ts"
 
@@ -108,7 +108,8 @@ export async function ensureServer(
 ): Promise<number | null> {
   const running = await status(port)
   if (running) return running.pid
-  mkdirSync(join(files.log, ".."), { recursive: true })
+  // A command or hook starting the server may make ah's state directory first
+  makeStateDir(dirname(files.log))
   rotateLog(files.log)
   const log = openSync(files.log, "a")
   const child = spawn(

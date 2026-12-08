@@ -54,6 +54,7 @@ import { Upgrades } from "./core/upgrades.ts"
 import { TitleSetter } from "./core/tabtitle/setter.ts"
 import { assetPath } from "./platform/assets.ts"
 import { upgradeState } from "./platform/state_version.ts"
+import { makeStateDir } from "./platform/paths.ts"
 import { boxCss } from "./views/dashboard/box.ts"
 import { die, portOption } from "./cli/shared.ts"
 import { installProblems } from "./platform/install_check.ts"
@@ -215,6 +216,7 @@ async function serve(port: number) {
   ])
 
   // Before anything reads ah's state
+  makeStateDir()
   for (const line of upgradeState()) console.error(line)
   const css = themeCss() + boxCss()
   // The stylesheet follows the OS theme, as the markdown pages do. The

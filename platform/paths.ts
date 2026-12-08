@@ -2,7 +2,7 @@
 // constants so tests can point XDG_STATE_HOME somewhere else.
 
 import { homedir } from "node:os"
-import { readdirSync, renameSync, statSync } from "node:fs"
+import { chmodSync, mkdirSync, readdirSync, renameSync, statSync } from "node:fs"
 import { isAbsolute, join, relative, sep } from "node:path"
 
 export const stateHome = () =>
@@ -12,6 +12,14 @@ export const cacheHome = () => process.env.XDG_CACHE_HOME || join(homedir(), ".c
 
 /** ah's own state, under the XDG state dir */
 export const ahStateDir = (...parts: string[]) => join(stateHome(), "ah", ...parts)
+
+/** Make `dir`, ah's state directory unless it's another for tests, and set
+ * it to be only this user's, since its files have prompts and the URL key.
+ * Its parents are made as usual. */
+export function makeStateDir(dir = ahStateDir()) {
+  mkdirSync(dir, { recursive: true })
+  chmodSync(dir, 0o700)
+}
 
 /** A directory's entries, or none if it can't be read */
 export function readdirOrEmpty(dir: string): string[] {
