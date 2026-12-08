@@ -249,12 +249,19 @@ export function toRexState(
 const focusOf = (view: RexView) =>
   `${view.activeWindow} ${view.windows.find((w) => w.id === view.activeWindow)?.focused}`
 
-/** `rex api call`, parsed. Never starts a Rex server that isn't running. */
-async function call(method: string, args: Record<string, unknown> = {}): Promise<unknown> {
+/** `rex api call`, parsed. Never starts a Rex server that isn't running.
+ * `session` is one for Rex to find and fill in as the call's `session_id`: a
+ * session's id, or a block's, for the session it's in. */
+async function call(
+  method: string,
+  args: Record<string, unknown> = {},
+  session?: string,
+): Promise<unknown> {
   const { success, stdout, stderr } = await runRex([
     "--autostart=false",
     "api",
     "call",
+    ...(session ? ["--session", session] : []),
     method,
     JSON.stringify(args),
   ])
@@ -331,30 +338,32 @@ export async function selectTab(session: string, tab: string): Promise<void> {
  * through a login shell, which can skip PATH setup an interactive shell does,
  * so it gets this process's PATH in front. */
 export async function openFloat(
-  session: string,
   block: string,
   { label, command, focus }: { label: string; command: string[]; focus: boolean },
 ): Promise<void> {
-  const view = parseView(await call("session.view", { session_id: session }))
+  const view = parseView(await call("session.view", {}, block))
   const tab = view?.windows.find((w) => w.blocks.includes(block))
-  if (!tab) throw new Error(`no tab in ${session} has ${block}`)
-  await call("session.new_layer", {
-    session_id: session,
-    window_id: tab.id,
-    bounds: [0.05, 0.05, 0.9, 0.9],
-    focus,
-    layout: {
-      block: {
-        flavor: "com.superlogical.terminal.shell",
-        label,
-        options: {
-          cwd: process.cwd(),
-          path_prepend: process.env.PATH?.split(":") ?? [],
-          command,
+  if (!tab) throw new Error(`no tab has ${block}`)
+  await call(
+    "session.new_layer",
+    {
+      window_id: tab.id,
+      bounds: [0.05, 0.05, 0.9, 0.9],
+      focus,
+      layout: {
+        block: {
+          flavor: "com.superlogical.terminal.shell",
+          label,
+          options: {
+            cwd: process.cwd(),
+            path_prepend: process.env.PATH?.split(":") ?? [],
+            command,
+          },
         },
       },
     },
-  })
+    block,
+  )
 }
 
 /** A block's directory from a `process` result or `process_changed` event:

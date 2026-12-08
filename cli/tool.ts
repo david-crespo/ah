@@ -226,14 +226,12 @@ doc
       ])
     }
     if (place === "float") {
-      const session =
-        process.env.REX_SESSION ?? die("ah tool doc --in float: not running in Rex")
       const block =
         process.env.REX_BLOCK ?? die("ah tool doc --in float: not running in Rex")
       // It covers the caller's pane, so it takes focus by the same rule as a
       // window: when the person is looking at that pane
       const { take } = await focusHere()
-      return await openFloat(session, block, {
+      return await openFloat(block, {
         label: basename(path),
         command: ["glow", "--tui", path],
         focus: take,
