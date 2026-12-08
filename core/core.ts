@@ -137,9 +137,8 @@ export class Core {
   #upgrades = new Upgrades([])
   /** What windows show, from the backends (watchShowing) */
   #showing: () => Showing = () => ({ files: [], dashboard: false })
-  /** Blocks named by an event in the last few seconds, which the
-   * RexState may not have caught up with, so pruning leaves them alone */
-  #recent = new Map<string, number>()
+  /** When each block with a record was first missing from the RexState */
+  #missing = new Map<string, number>()
   #saveTimer: NodeJS.Timeout | null = null
   #file: string
   #log: string
@@ -217,11 +216,8 @@ export class Core {
   onRex(rex: RexState) {
     this.#rex = rex
     this.#gotRex()
-    const now = Date.now()
-    for (const [t, at] of this.#recent) if (now - at > 10_000) this.#recent.delete(t)
     this.directory.onRex(rex)
-    if (prune(this.registry, liveBlocks(rex), new Set(this.#recent.keys())))
-      this.#changed([])
+    if (prune(this.registry, liveBlocks(rex), this.#missing)) this.#changed([])
   }
 
   /** Apply one event; what the event endpoint does. Returns the agent it
@@ -409,7 +405,6 @@ export class Core {
     const { agent, blocks, summarize } = apply(this.registry, event)
     // Before listeners hear of it, so a page bound to the agent can reach it
     if (agent && event.kind === "hook") this.directory.heard(agent, event.harness, address)
-    for (const t of blocks) this.#recent.set(t, Date.now())
     this.#changed(blocks)
     if (summarize) {
       this.#summarize(summarize).catch((e) => console.error(`ah: couldn't summarize: ${e}`))

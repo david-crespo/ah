@@ -235,14 +235,15 @@ test("prune drops agents in closed panes and old ones outside Rex", () => {
   apply(r, { kind: "shell", block: "t3", label: "x" })
   apply(r, { kind: "shell", block: "t4", label: "y" })
   // An idle agent stays while its pane does
-  expect(prune(r, live(["t1", "t2", "t3", "t4"]), new Set(), week)).toBe(true)
+  expect(prune(r, live(["t1", "t2", "t3", "t4"]), new Map(), week)).toBe(true)
   expect([...r.agents.keys()]).toEqual(["t1", "t2"])
   // Rex not running: only age counts
-  expect(prune(r, null, new Set(), week)).toBe(true)
+  expect(prune(r, null, new Map(), week)).toBe(true)
   expect([...r.agents.keys()]).toEqual(["t2"])
   r.picks.set("t3", "t2")
   r.picks.set("t4", "t2")
-  expect(prune(r, live(["t2"]), new Set(["t4"]), week)).toBe(true)
+  // t3 has been out of Rex for more than a minute, t4 only just
+  expect(prune(r, live(["t2"]), new Map([["t3", week - 61_000]]), week)).toBe(true)
   expect([...r.shellLabels.keys()]).toEqual(["t4"])
   expect([...r.picks.keys()]).toEqual(["t4"])
 })

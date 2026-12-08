@@ -154,7 +154,46 @@ test("an agent in a block in no tab keeps its record while the block runs", asyn
   expect(core.registry.agents.has("block:1")).toBe(true)
   // Closed
   core.onRex(rex({ t2: ["block:2"] }))
+  vi.advanceTimersByTime(61_000)
+  core.onRex(rex({ t2: ["block:2"] }))
   expect(core.registry.agents.has("block:1")).toBe(false)
+})
+
+const startIn = async (block: string) => {
+  core.receive({ kind: "shell", block, label: "dotfiles" })
+  await report(start("claude", "s1", undefined, block))
+}
+const kept = (block: string) => [
+  core.registry.agents.has(block),
+  core.registry.shellLabels.get(block) ?? null,
+]
+
+test("a pane whose tab moves keeps its agent and label through a state without it", async () => {
+  core.onRex(rex({ t1: ["block:other"], t2: ["block:1"] }))
+  await startIn("block:1")
+  vi.advanceTimersByTime(20_000)
+  // The tab moves to another Rex session, whose view is read after its old one's
+  core.onRex(rex({ t1: ["block:other"] }))
+  core.onRex(rex({ t1: ["block:other"], t2: ["block:1"] }))
+  vi.advanceTimersByTime(61_000)
+  core.onRex(rex({ t1: ["block:other"], t2: ["block:1"] }))
+  expect(kept("block:1")).toEqual([true, "dotfiles"])
+})
+
+test("a pane's records go once it has been out of Rex for a minute", async () => {
+  core.onRex(rex({ t1: ["block:other"], t2: ["block:1"] }))
+  await startIn("block:1")
+  core.onRex(rex({ t1: ["block:other"] }))
+  vi.advanceTimersByTime(50_000)
+  // Back within the minute: the next absence starts the minute over
+  core.onRex(rex({ t1: ["block:other"], t2: ["block:1"] }))
+  core.onRex(rex({ t1: ["block:other"] }))
+  vi.advanceTimersByTime(50_000)
+  core.onRex(rex({ t1: ["block:other"] }))
+  expect(kept("block:1")).toEqual([true, "dotfiles"])
+  vi.advanceTimersByTime(11_000)
+  core.onRex(rex({ t1: ["block:other"] }))
+  expect(kept("block:1")).toEqual([false, null])
 })
 
 test("bindings and held subjects outlast the server, while their files do", () => {
@@ -243,7 +282,7 @@ test("a shell's pick is where its sends go while it's in the tab", async () => {
   expect(core.directory.targetNear("block:9")).toBe("block:1")
   // The shell's pane closes: the pick goes
   core.onRex(rex({ t1: ["block:1"], t2: ["block:4"] }))
-  vi.advanceTimersByTime(11_000)
+  vi.advanceTimersByTime(61_000)
   core.onRex(rex({ t1: ["block:1"], t2: ["block:4"] }))
   expect(core.registry.picks.has("block:9")).toBe(false)
 })

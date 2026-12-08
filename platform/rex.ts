@@ -390,6 +390,10 @@ export class Follower {
   front: string | null = null
   /** Sessions with a view read in flight, and whether another is wanted after */
   #reading = new Map<string, boolean>()
+  /** View reads in flight. A state between two can be half read, as when a
+   * tab moves to another session and the old one's view is read first, so
+   * changes are reported once the last is done. */
+  #inFlight = 0
   #call: Call
   onChange: () => void
 
@@ -426,6 +430,7 @@ export class Follower {
       return
     }
     this.#reading.set(session, false)
+    this.#inFlight++
     const known = this.sessions.has(session)
     try {
       const args = { session_id: session }
@@ -442,7 +447,6 @@ export class Follower {
         this.sessions.set(session, view)
         if (before && focusOf(before) !== focusOf(view)) this.front = session
         await this.readNewBlocks(session, view)
-        this.onChange()
       }
     } catch (e) {
       // gone between the event and the read; session_destroyed follows
@@ -451,7 +455,10 @@ export class Follower {
     } finally {
       const again = this.#reading.get(session)
       this.#reading.delete(session)
-      if (again) await this.readView(session)
+      // Counted before this one stops counting
+      const next = again ? this.readView(session) : null
+      if (--this.#inFlight === 0) this.onChange()
+      await next
     }
   }
 
@@ -484,7 +491,7 @@ export class Follower {
     for (const b of [...view.windows.flatMap((w) => w.blocks), ...view.detached])
       this.blocks.delete(b)
     if (this.front === session) this.front = null
-    this.onChange()
+    if (!this.#inFlight) this.onChange()
   }
 
   onEvent(e: unknown) {
@@ -526,7 +533,7 @@ export class Follower {
           if (title === null || title === info.title) return
           info.title = title
         } else return
-        return this.onChange()
+        if (!this.#inFlight) this.onChange()
       }
     }
   }

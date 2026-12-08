@@ -248,21 +248,30 @@ export function applySummary(
   return blockOf(record)
 }
 
-/** Drop what nothing will need again: agents in panes Rex no longer has,
- * agents outside Rex with no event for a week, and the labels, picks and
- * unsent messages of closed blocks.
+/** Drop what nothing will need again: agents in panes Rex hasn't had for a
+ * minute, agents outside Rex with no event for a week, and the labels, picks
+ * and unsent messages of blocks gone that long.
  * `live` is every block in the tree; pass null when Rex isn't running, so quitting it
- * doesn't forget everything, and only age counts. `recent` are blocks an
- * event just named, which the last RexState may not have caught up with.
+ * doesn't forget everything, and only age counts. `missing` is when each
+ * block was first out of `live`, kept from one call to the next: a block can
+ * be out of one RexState and back in the next, as when its tab moves to
+ * another session, or not in it yet, as when an event reports a new pane.
  * Returns whether anything went. */
 export function prune(
   r: Registry,
   live: Set<BlockId> | null,
-  recent: Set<BlockId> = new Set(),
+  missing: Map<BlockId, number>,
   now = Date.now(),
   maxAgeMs = 7 * 24 * 60 * 60 * 1000,
 ): boolean {
-  const gone = (block: BlockId) => live && !live.has(block) && !recent.has(block)
+  const absent = new Set<BlockId>()
+  const gone = (block: BlockId) => {
+    if (!live || live.has(block)) return false
+    absent.add(block)
+    const since = missing.get(block) ?? now
+    missing.set(block, since)
+    return now - since > 60_000
+  }
   let changed = false
   for (const [id, a] of r.agents) {
     const block = blockOf(a)
@@ -280,6 +289,7 @@ export function prune(
       }
     }
   }
+  for (const block of missing.keys()) if (!absent.has(block)) missing.delete(block)
   return changed
 }
 

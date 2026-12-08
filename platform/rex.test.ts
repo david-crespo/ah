@@ -276,6 +276,68 @@ test("a view read in flight when its session is destroyed doesn't bring it back"
   expect(follower.state().sessions).toEqual([])
 })
 
+test("a tab moving between sessions is reported once both views are read", async () => {
+  const tab = (id: string, block: string) => ({
+    window_id: id,
+    label: id,
+    focused_block_id: block,
+    layers: [{ layer_id: `layer:${id}`, kind: "tiled", blocks: [{ block_id: block }] }],
+  })
+  const session = (id: string, tabs: object[]) => ({
+    session_id: id,
+    active_window_id: null,
+    windows: tabs,
+  })
+  const views = new Map<string, unknown>([
+    [
+      "session:a",
+      session("session:a", [tab("window:1", "block:a"), tab("window:2", "block:x")]),
+    ],
+  ])
+  const rex = fakeRex(views)
+  let answerB = () => {}
+  const follower = new Follower(
+    async (method, args) => {
+      const answered = rex(method, args)
+      if (method === "session.view" && args?.session_id === "session:b")
+        await new Promise<void>((r) => (answerB = r))
+      return answered
+    },
+    () => states.push(tabsOf(follower)),
+  )
+  const states: ReturnType<typeof tabsOf>[] = []
+  await follower.load()
+  states.length = 0
+  // The tab moves to a new session; A's view is read first
+  views.set("session:a", session("session:a", [tab("window:1", "block:a")]))
+  views.set("session:b", session("session:b", [tab("window:2", "block:x")]))
+  follower.onEvent({
+    type: "session_created",
+    payload: { session: { session_id: "session:b" } },
+  })
+  follower.onEvent({
+    type: "session_event",
+    payload: {
+      session_id: "session:a",
+      event: { type: "session_view_changed", payload: {} },
+    },
+  })
+  await new Promise((r) => setTimeout(r, 10))
+  expect(states).toEqual([])
+  answerB()
+  await new Promise((r) => setTimeout(r, 10))
+  expect(states).toEqual([[[["block:a"]], [["block:x"]]]])
+  // A read that fails doesn't hold back what follows
+  follower.onEvent({
+    type: "session_created",
+    payload: { session: { session_id: "session:c" } },
+  })
+  await new Promise((r) => setTimeout(r, 10))
+  states.length = 0
+  follower.removeSession("session:b")
+  expect(states).toEqual([[[["block:a"]]]])
+})
+
 /** An empty rex binary at `path`, making its directories */
 function binary(path: string) {
   mkdirSync(join(path, ".."), { recursive: true })
