@@ -77,7 +77,8 @@ test("local requests skip discovery and remote requests refresh the identity aft
   expect(
     await held.allows(7420, undefined, request(`${ts.host}:7420`, "bob@example.com")),
   ).toBe(false)
-  expect(await held.allows(7420, undefined, request("127.0.0.1:7420"))).toBe(true)
+  const local = gateRequest("/", new Headers({ host: "127.0.0.1:7420" }))
+  expect(await held.allows(7420, undefined, local)).toBe(true)
   expect(reads).toHaveLength(1)
   vi.advanceTimersByTime(30_000)
   // A name it doesn't have, as after the machine's was changed

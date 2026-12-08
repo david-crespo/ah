@@ -9,7 +9,10 @@
 // For Tailscale requests, `tailscale serve` strips client-supplied identity
 // headers and sets Tailscale-User-Login for tailnet peers (and
 // Tailscale-Funnel-Request for public Funnel traffic). Requiring our own
-// login blocks both Funnel and other users on a shared tailnet. A link
+// login blocks both Funnel and other users on a shared tailnet. Serve
+// connects from loopback and forwards the Host its client sent, so a peer
+// can send a local one. A request with any header serve adds therefore gets
+// no local rules, whatever its Host. A link
 // tapped in another app opens with no initiating page, as Sec-Fetch-Site
 // none. Same-site top-level GET navigations to paths under /view/ also pass
 // on the Tailscale host, so one of ah's pages can send its tab to a page on
@@ -42,7 +45,12 @@ export interface GateRequest {
   /** Tailscale-User-Login and Tailscale-Funnel-Request, set by tailscale serve */
   tsLogin: string | null
   tsFunnel: string | null
+  /** Whether it has a header a proxy adds. `tailscale serve` sets
+   * X-Forwarded-Host on every request, and replaces a client's own. */
+  proxied: boolean
 }
+
+const PROXY_HEADER = /^(x-forwarded-|tailscale-)/i
 
 const local = (port: number) => [`localhost:${port}`, `127.0.0.1:${port}`]
 
@@ -66,11 +74,11 @@ export function requestGate(
   const tsHost = tailscale ? `${tailscale.host}:${port}` : null
   const tsOrigin = tsHost ? `https://${tsHost}` : null
   const tsLogin = tailscale?.login.toLowerCase() ?? null
-  return ({ path, host, origin, site, mode, dest, tsLogin: login, tsFunnel }) => {
+  return ({ path, host, origin, site, mode, dest, tsLogin: login, tsFunnel, proxied }) => {
     const remote =
       tsHost !== null && host === tsHost && !tsFunnel && login?.toLowerCase() === tsLogin
     return (
-      (remote || !host || hosts.has(host)) &&
+      (remote || (!proxied && (!host || hosts.has(host)))) &&
       (!origin || (remote ? origin === tsOrigin : origins.has(origin))) &&
       // "none" is the user's own navigation: a typed URL, `open`, a bookmark
       (!site ||
@@ -117,5 +125,8 @@ export function gateRequest(
     dest: get("sec-fetch-dest"),
     tsLogin: get("tailscale-user-login"),
     tsFunnel: get("tailscale-funnel-request"),
+    proxied: (headers instanceof Headers ? [...headers.keys()] : Object.keys(headers)).some(
+      (name) => PROXY_HEADER.test(name),
+    ),
   }
 }

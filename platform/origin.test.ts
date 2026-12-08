@@ -188,21 +188,39 @@ test("a same-site frame from another tailnet origin loads, and frame-ancestors k
 
 test("a login header with another Host gets nothing from it", () => {
   const login = { "tailscale-user-login": ts.login }
-  // Locally, the local rules
-  expect(
-    tsApi(
-      gateRequest(
-        "/view/doc/x/",
-        new Headers({ host: "127.0.0.1:7420", ...login, ...nav }),
-      ),
-    ),
-  ).toEqual(false)
-  expect(
-    tsApi(gateRequest("/", new Headers({ host: "127.0.0.1:7420", ...login }))),
-  ).toEqual(true)
-  // And no other Host passes
-  for (const host of ["evil.example:7420", `other.tail1234.ts.net:7420`, ts.host])
+  for (const host of [
+    "127.0.0.1:7420",
+    "evil.example:7420",
+    `other.tail1234.ts.net:7420`,
+    ts.host,
+  ])
     expect(tsApi(gateRequest("/", new Headers({ host, ...login })))).toEqual(false)
+})
+
+test("a request tailscale serve proxied gets no local rules from its Host", () => {
+  // What serve adds to a tailnet peer's request, a Funnel request, and one
+  // from a tagged node, which has no login
+  const peer = {
+    "x-forwarded-host": "127.0.0.1:7420",
+    "x-forwarded-proto": "https",
+    "x-forwarded-for": "100.64.0.2",
+    "tailscale-user-login": "bob@example.com",
+  }
+  const { "tailscale-user-login": _, ...tagged } = peer
+  const funnel = { ...tagged, "tailscale-funnel-request": "?1" }
+  for (const gate of [api, tsApi])
+    for (const proxy of [peer, tagged, funnel])
+      for (const host of ["127.0.0.1:7420", "localhost:7420"])
+        expect(gate(gateRequest("/", new Headers({ host, ...proxy })))).toEqual(false)
+  // Any one of them is enough, with or without a Host, on either kind of
+  // headers
+  for (const [name, value] of Object.entries({ ...peer, ...funnel })) {
+    expect(api(headers({ [name]: value }))).toEqual(false)
+    expect(api(gateRequest("/", { [name]: value }))).toEqual(false)
+  }
+  // Our own login on the tailnet name still passes with them
+  const { "tailscale-user-login": __, ...forwarded } = peer
+  expect(tsApi(tsHeaders(7420, forwarded))).toEqual(true)
 })
 
 test("frameAncestors takes the Tailscale pages", () => {
