@@ -14,6 +14,7 @@ import { stat } from "node:fs/promises"
 import { isAbsolute } from "node:path"
 import { isRecord, isString } from "../../platform/guards.ts"
 import { redirect } from "../../platform/origin.ts"
+import { servableFile } from "../../platform/servable.ts"
 import { parseAddress, parseAgentRef } from "../../platform/session.ts"
 import type { Address, AgentId, AgentRef } from "../../model.ts"
 import { pathOf } from "../id.ts"
@@ -71,7 +72,12 @@ export interface FileRouteOptions {
   page: (req: Request, path: string, id: string, sub: string) => Promise<Response>
 }
 
-/** A file to serve: an absolute path to one that's there */
+/** The answer to a request for a file ah won't serve (platform/servable.ts) */
+export const refused = (path: string) =>
+  new Response(`${path} may hold secrets, so ah won't serve it\n`, { status: 403 })
+
+/** A file to serve: an absolute path to one that's there, and that ah may
+ * serve */
 async function fileAt(path: string | null): Promise<Response | null> {
   if (!path || !isAbsolute(path))
     return new Response("path must be absolute\n", { status: 400 })
@@ -80,7 +86,13 @@ async function fileAt(path: string | null): Promise<Response | null> {
   } catch {
     return new Response(`no such file: ${path}\n`, { status: 404 })
   }
-  return null
+  return (await servableFile(path)) ? null : refused(path)
+}
+
+/** The path `id` names, if ah issued it and may serve the file there now */
+export async function servedPath(id: string): Promise<string | null> {
+  const path = pathOf(id)
+  return path && (await servableFile(path)) ? path : null
 }
 
 /** `rest` is the path after /view/<name>/; null for anything that isn't the
@@ -126,11 +138,12 @@ export async function fileRoutes<L extends Live>(
   }
 
   const m = rest.match(/^([^/]*~[^/]*)(\/?)(.*)$/)
-  const path = m && pathOf(m[1])
-  if (!m || !path) return null
+  if (!m) return null
   const [, id, slash, sub] = m
-  // Gone since the URL was given out
-  if (await fileAt(path)) return new Response("no such file\n", { status: 404 })
+  // Not an id ah issued, a file gone since, or one ah won't serve now: all
+  // look alike, so a URL doesn't tell whether a file is there
+  const path = await servedPath(id)
+  if (!path) return new Response("no such file\n", { status: 404 })
   // The page's URLs are relative to its directory
   if (!slash) return redirect(`/view/${files.type.kind}/${id}/`)
   return await page(req, path, id, sub)

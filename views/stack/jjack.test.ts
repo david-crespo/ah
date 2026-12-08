@@ -5,6 +5,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -596,4 +597,41 @@ test("readStatus asks jjack, keeps what it says, and doesn't keep a failure", as
   await readStatus(page, jjack)
   await readStatus(page, jjack, true)
   expect(calls).toHaveLength(4)
+})
+
+test("jjack never gets a body or stack file that's a link to a key", async () => {
+  const calls: string[] = []
+  const jjack = {
+    status: async () => (calls.push("status"), STATUS),
+    submit: async () => (calls.push("submit"), PLAN),
+  } as unknown as Jjack
+  const routes = stackApp(done, done, async () => true, jjack)
+  const post = async (sub: string, page: string, body: unknown) => {
+    const req = new Request("http://127.0.0.1:7521/", {
+      method: "POST",
+      body: JSON.stringify(body),
+    })
+    return (await routes.routes(sub, req, page, null))!
+  }
+  writeFileSync(join(root, "id_ed25519"), "# Secret\n\nSECRET\n")
+
+  const bodies = join(root, "bodies")
+  mkdirSync(bodies)
+  const prs = [{ tip: "one", body: "one.md", pr: 5 }]
+  writeFileSync(join(bodies, STACK_FILE), JSON.stringify({ prs }))
+  symlinkSync(join(root, "id_ed25519"), join(bodies, "one.md"))
+  const page = join(bodies, "index.html")
+  await expect(readStatus(page, jjack)).rejects.toThrow(join(bodies, "one.md"))
+  const push = { command: "submit", tip: null, message: "", overwrite: false }
+  expect((await post("_ah/jjack", page, push)).status).toBe(500)
+  // Nor is GitHub's body written to it
+  expect((await post("_ah/take-github", page, { tip: "one" })).status).toBe(500)
+  expect(readFileSync(join(root, "id_ed25519"), "utf8")).toBe("# Secret\n\nSECRET\n")
+
+  const linked = join(root, "linked")
+  mkdirSync(linked)
+  writeFileSync(join(root, "id_rsa"), JSON.stringify({ prs: [{ tip: "one", pr: 5 }] }))
+  symlinkSync(join(root, "id_rsa"), join(linked, STACK_FILE))
+  await expect(readStatus(join(linked, "index.html"), jjack)).rejects.toThrow()
+  expect(calls).toEqual([])
 })

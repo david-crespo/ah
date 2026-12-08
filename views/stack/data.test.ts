@@ -1,10 +1,12 @@
 import { execFileSync } from "node:child_process"
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -446,6 +448,48 @@ test("ensureBody starts a PR's body with its title, and keeps one that's there",
     // No body file in the stack file, or no such PR
     expect(await ensureBody(page, "two")).toBeNull()
     expect(await ensureBody(page, "other")).toBeNull()
+  } finally {
+    rmSync(dir, { recursive: true })
+  }
+})
+
+test("readStack reads a body or stack file that's a link to a key as missing", async () => {
+  const repo = testRepo()
+  try {
+    const one = repo.commit("a")
+    mkdirSync(repo.notes)
+    writeFileSync(join(repo.dir, "id_ed25519"), "# Secret\n\nSECRET\n")
+    symlinkSync(join(repo.dir, "id_ed25519"), join(repo.notes, "one.md"))
+    const [pr] = prs(await repo.stack({ tip: one, title: "One", body: "one.md" }))
+    expect([pr.title, pr.bodyText]).toEqual(["One", ""])
+
+    writeFileSync(join(repo.dir, "id_rsa"), JSON.stringify({ prs: [{ tip: one }] }))
+    rmSync(join(repo.notes, STACK_FILE))
+    symlinkSync(join(repo.dir, "id_rsa"), join(repo.notes, STACK_FILE))
+    await expect(readStack(join(repo.notes, "index.html"))).rejects.toThrow()
+  } finally {
+    rmSync(repo.dir, { recursive: true })
+  }
+})
+
+test("ensureBody makes no body file where ah won't serve it, nor reads a stack file there", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "ah-stack-")))
+  const page = join(dir, "notes", "index.html")
+  try {
+    mkdirSync(join(dir, "notes"))
+    mkdirSync(join(dir, ".ssh"))
+    const prs = [{ tip: "one", title: "One", body: "../.ssh/one.md" }]
+    writeFileSync(join(dir, "notes", STACK_FILE), JSON.stringify({ prs }))
+    // Its path, which opening refuses
+    expect(await ensureBody(page, "one")).toBe(join(dir, ".ssh", "one.md"))
+    expect(existsSync(join(dir, ".ssh", "one.md"))).toBe(false)
+
+    const listed = [{ tip: "two", title: "Two", body: "two.md" }]
+    writeFileSync(join(dir, "id_rsa"), JSON.stringify({ prs: listed }))
+    rmSync(join(dir, "notes", STACK_FILE))
+    symlinkSync(join(dir, "id_rsa"), join(dir, "notes", STACK_FILE))
+    await expect(ensureBody(page, "two")).rejects.toThrow()
+    expect(existsSync(join(dir, "notes", "two.md"))).toBe(false)
   } finally {
     rmSync(dir, { recursive: true })
   }

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, describe, expect, test } from "vitest"
 import { MemoryDirectory } from "../../subjects/files/testing.ts"
+import { fileId } from "../../subjects/id.ts"
 import type { PageApp } from "./app.ts"
 import { PageBackend, inject } from "./routes.ts"
 
@@ -156,6 +157,83 @@ describe("the API and pages ports", () => {
     expect(await hello.text()).toBe(join(dir, "index.html"))
     expect((await pages(`${id}/_ah/other`)).status).toBe(404)
     expect((await pages(`${id}/hello`)).status).toBe(404)
+  })
+
+  describe("with keys in home", () => {
+    const realHome = process.env.HOME
+    let home: string
+    let key: string
+    beforeEach(async () => {
+      home = join(dir, "home")
+      process.env.HOME = home
+      key = join(home, ".ssh", "id_ed25519")
+      await mkdir(join(home, ".ssh"), { recursive: true })
+      await writeFile(key, "secret")
+      await writeFile(join(home, ".ssh", "config.html"), "secret")
+    })
+    afterEach(() => {
+      process.env.HOME = realHome
+    })
+
+    const bind = (path: string) =>
+      api("files", { method: "POST", body: JSON.stringify({ path, address: null }) })
+
+    test("binding a file there is refused, saying which", async () => {
+      const path = join(home, ".ssh", "config.html")
+      const res = await bind(path)
+      expect(res.status).toEqual(403)
+      expect(await res.text()).toContain(path)
+      // Nor through a link to it
+      await symlink(path, join(dir, "link.html"))
+      expect((await bind(join(dir, "link.html"))).status).toEqual(403)
+    })
+
+    test("its id, though signed, is the same as a missing file's", async () => {
+      const id = fileId(join(home, ".ssh", "config.html"))
+      const missing = fileId(join(dir, "missing.html"))
+      for (const page of [`${id}/`, `${missing}/`]) {
+        expect((await pages(page)).status, page).toEqual(404)
+        expect((await api(page)).status, page).toEqual(404)
+      }
+      expect(await backend.upgradePage(`${id}/_ah/socket`, new URLSearchParams())).toBe(
+        null,
+      )
+    })
+
+    test("a page swapped for a link to it is gone", async () => {
+      const { id } = await open("report.html")
+      expect((await pages(`${id}/`)).status).toEqual(200)
+      expect(
+        await backend.upgradePage(`${id}/_ah/socket`, new URLSearchParams()),
+      ).toBeTypeOf("function")
+      await rm(join(dir, "report.html"))
+      await symlink(join(home, ".ssh", "config.html"), join(dir, "report.html"))
+      expect((await pages(`${id}/`)).status).toEqual(404)
+      expect((await api(`${id}/`)).status).toEqual(404)
+      expect(await backend.upgradePage(`${id}/_ah/socket`, new URLSearchParams())).toBe(
+        null,
+      )
+    })
+
+    test("a link next to a page doesn't reach it", async () => {
+      // The page in home, so the link is under it
+      await mkdir(join(home, "site"))
+      const page = join(home, "site", "report.html")
+      await writeFile(page, "<body></body>")
+      const { id } = (await (await bind(page)).json()) as { id: string }
+      await writeFile(join(home, "site", "ok.json"), "{}")
+      await symlink(join(home, ".ssh", "config.html"), join(home, "site", "config.html"))
+      await symlink(key, join(home, "site", "key.txt"))
+      expect((await pages(`${id}/ok.json`)).status).toEqual(200)
+      for (const path of ["config.html", "key.txt"])
+        expect((await pages(`${id}/${path}`)).status, path).toEqual(404)
+    })
+
+    test("an ordinary file still works", async () => {
+      const { id } = await open("report.html")
+      expect(await (await pages(`${id}/`)).text()).toContain("<p>hi</p>")
+      expect((await pages(`${id}/data.json`)).status).toEqual(200)
+    })
   })
 
   test("a page's URL is the one ah gave out", async () => {

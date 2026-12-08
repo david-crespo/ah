@@ -23,7 +23,7 @@
 // is only on the API port.
 
 import { createReadStream } from "node:fs"
-import { readFile, realpath, stat } from "node:fs/promises"
+import { readFile, realpath } from "node:fs/promises"
 import { basename, dirname, extname, join } from "node:path"
 import { Readable } from "node:stream"
 import type { WebSocket } from "ws"
@@ -33,6 +33,7 @@ import type { Upgrades } from "../../core/upgrades.ts"
 import { ClientBundles } from "../../platform/bundle.ts"
 import { redirect, requestOrigin } from "../../platform/origin.ts"
 import { plainlyUnder } from "../../platform/paths.ts"
+import { servableFile } from "../../platform/servable.ts"
 import { chatStylesheet, selectionPopover } from "../thread/page.ts"
 import { threadRoute } from "../../subjects/thread/routes.ts"
 import {
@@ -41,8 +42,7 @@ import {
   Files,
   locationOf,
 } from "../../subjects/files/files.ts"
-import { fileRoutes } from "../../subjects/files/routes.ts"
-import { pathOf } from "../../subjects/id.ts"
+import { fileRoutes, servedPath } from "../../subjects/files/routes.ts"
 import type { PageApp } from "./app.ts"
 import { pageFiles, type LiveReload } from "./files.ts"
 import { PUBLIC_SCRIPTS, retiredScript, retiredStub } from "./upgrade.ts"
@@ -111,7 +111,7 @@ export class PageBackend {
   }
 
   /** `path` for the dashboard to show in a frame, leaving any binding
-   * alone; null if it isn't a readable file */
+   * alone; null if it isn't a file ah may serve */
   show(path: string): Promise<FileInfo | null> {
     this.#bundles.prebuild("chat.js")
     return this.files.show(path)
@@ -150,8 +150,8 @@ export class PageBackend {
   async handlePage(req: Request, rest: string): Promise<Response> {
     if (this.#bundles.has(rest)) return await this.#bundles.response(rest)
     const m = rest.match(/^([^/]+)(\/?)(.*)$/)
-    const path = m && pathOf(m[1])
-    if (!m || !path || !(await isFile(path))) return notFound()
+    const path = m && (await servedPath(m[1]))
+    if (!m || !path) return notFound()
     const [, id, slash, sub] = m
     // The page's URLs are relative to its directory
     if (!slash) return redirect(`/view/page/${id}/`)
@@ -159,9 +159,12 @@ export class PageBackend {
   }
 
   /** A page's socket, at <id>/_ah/socket on the pages port */
-  upgradePage(rest: string, query: URLSearchParams): ((ws: WebSocket) => void) | null {
+  async upgradePage(
+    rest: string,
+    query: URLSearchParams,
+  ): Promise<((ws: WebSocket) => void) | null> {
     const m = rest.match(/^([^/]+)\/_ah\/socket$/)
-    const path = m && pathOf(m[1])
+    const path = m && (await servedPath(m[1]))
     if (!path) return null
     return (ws) =>
       void this.files.connect(path, ws, locationOf(query), (_live, thread) => [
@@ -218,23 +221,15 @@ export class PageBackend {
 
 const notFound = () => new Response("not found", { status: 404 })
 
-const isFile = (path: string) =>
-  stat(path).then(
-    (s) => s.isFile(),
-    () => false,
-  )
-
 /** A file next to the page, or under its directory, of a type a web page
- * loads (`types`) and outside dot directories, so a page can't read a
- * repo's `.git/config` or a key */
+ * loads (`types`), outside dot directories, and one ah may serve, so a page
+ * can't read a repo's `.git/config` or a key */
 async function sibling(pagePath: string, sub: string): Promise<Response> {
   const dir = dirname(pagePath)
-  let real: string
+  let real: string | null
   try {
-    real = await realpath(join(dir, decodeURIComponent(sub)))
-    if (!plainlyUnder(await realpath(dir), real) || !(await stat(real)).isFile()) {
-      return notFound()
-    }
+    real = await servableFile(join(dir, decodeURIComponent(sub)))
+    if (!real || !plainlyUnder(await realpath(dir), real)) return notFound()
   } catch {
     return notFound()
   }

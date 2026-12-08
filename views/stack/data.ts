@@ -9,10 +9,11 @@
 // PRs above share.
 
 import { existsSync } from "node:fs"
-import { readdir, readFile, writeFile } from "node:fs/promises"
-import { dirname, join } from "node:path"
+import { readdir, realpath, writeFile } from "node:fs/promises"
+import { basename, dirname, join } from "node:path"
 import {
   type Entry,
+  type EntryText,
   entryText,
   openLocalContext,
   parseStackFile as parseJjackFile,
@@ -21,6 +22,7 @@ import {
 import { rootFinder } from "../../core/workspace.ts"
 import { jj, opHeadsDir } from "../../platform/jj.ts"
 import { isString } from "../../platform/guards.ts"
+import { readServable, servable, servableFile } from "../../platform/servable.ts"
 
 export const STACK_FILE = "stack.json"
 
@@ -172,7 +174,7 @@ const stacks = new Map<string, { key: string; stack: Promise<Stack> }>()
  * changed, since a page asks on every save of a PR's body too. */
 export async function readStack(pagePath: string): Promise<Stack> {
   const dir = dirname(pagePath)
-  const text = await readFile(join(dir, STACK_FILE), "utf8")
+  const text = await readServable(join(dir, STACK_FILE))
   const file = parseStackFile(text)
   // At the root, since a template's paths are relative to where jj runs
   const root = rootFinder()(dir)
@@ -194,7 +196,7 @@ export async function readStack(pagePath: string): Promise<Stack> {
   const rows = stack.rows.map(async (row) => {
     if (!("n" in row)) return row
     const entry = file.prs[row.n - 1]
-    const { title, body } = await entryText(entry, dir).then(
+    const { title, body } = await bodyText(entry, dir).then(
       ({ text }) => text,
       () => ({ title: entry.title ?? "", body: "" }),
     )
@@ -411,17 +413,37 @@ async function readCommits(file: StackFile, root: string, path: string): Promise
  * a markdown body */
 export async function ensureBody(pagePath: string, tip: string): Promise<string | null> {
   const dir = dirname(pagePath)
-  const file = parseStackFile(await readFile(join(dir, STACK_FILE), "utf8"))
+  const file = parseStackFile(await readServable(join(dir, STACK_FILE)))
   const pr = file.prs.find((p) => p.tip === tip)
   if (!pr?.body?.endsWith(".md")) return null
   const path = join(dir, pr.body)
-  // wx: never over one that's there
-  await writeFile(path, `# ${pr.title ?? ""}\n`, { flag: "wx" }).catch(
-    (e: NodeJS.ErrnoException) => {
-      if (e.code !== "EEXIST") throw e
-    },
-  )
+  // None where ah won't serve it, which opening it refuses. wx: never over
+  // one that's there.
+  if (servable(join(await realpath(dirname(path)), basename(path))))
+    await writeFile(path, `# ${pr.title ?? ""}\n`, { flag: "wx" }).catch(
+      (e: NodeJS.ErrnoException) => {
+        if (e.code !== "EEXIST") throw e
+      },
+    )
   return path
+}
+
+/** Throws if a PR's body file is there but ah won't serve it. jjack reads
+ * the bodies itself, for the page and for GitHub, so this goes before it
+ * does. */
+export async function checkBodies(dir: string, prs: Entry[]) {
+  for (const { body } of prs) {
+    const path = body === undefined ? null : join(dir, body)
+    if (path && existsSync(path) && !(await servableFile(path)))
+      throw new Error(`${path} may hold secrets, so ah won't serve it`)
+  }
+}
+
+/** jjack's entryText, refusing a body file ah won't serve as it does a
+ * missing one */
+export async function bodyText(entry: Entry, dir: string): Promise<EntryText> {
+  await checkBodies(dir, [entry])
+  return await entryText(entry, dir)
 }
 
 /** Each file's lines added and removed in `jj diff --git` output */

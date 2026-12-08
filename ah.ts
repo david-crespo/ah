@@ -40,7 +40,7 @@ import { stackApp } from "./views/stack/routes.ts"
 import { textDiff } from "./views/stack/github.ts"
 import { diffApp, type OpenDiff } from "./views/skepsis/app.ts"
 import { SkepsisView } from "./views/skepsis/routes.ts"
-import { resolveBinding } from "./subjects/files/routes.ts"
+import { refused, resolveBinding } from "./subjects/files/routes.ts"
 import { noteApp } from "./views/workspaces/app.ts"
 import { homeApp } from "./views/home/routes.ts"
 import { tool } from "./cli/tool.ts"
@@ -57,6 +57,7 @@ import { upgradeState } from "./platform/state_version.ts"
 import { boxCss } from "./views/dashboard/box.ts"
 import { die, portOption } from "./cli/shared.ts"
 import { installProblems } from "./platform/install_check.ts"
+import { servableFile } from "./platform/servable.ts"
 import { scrubSessionEnv } from "./platform/session.ts"
 import {
   frameAncestors,
@@ -116,7 +117,7 @@ interface ViewRoutes {
   handle(req: Request, rest: string): Promise<Response>
   /** A WebSocket at `rest`: what to do with it once connected, or null if
    * there's nothing there */
-  upgrade?(rest: string, query: URLSearchParams): ((ws: WebSocket) => void) | null
+  upgrade?(rest: string, query: URLSearchParams): Promise<((ws: WebSocket) => void) | null>
 }
 
 async function serve(port: number) {
@@ -152,7 +153,10 @@ async function serve(port: number) {
   const listen = (
     p: number,
     fetch: (req: Request) => Response | Promise<Response>,
-    upgrade: (pathname: string, query: URLSearchParams) => ((ws: WebSocket) => void) | null,
+    upgrade: (
+      pathname: string,
+      query: URLSearchParams,
+    ) => Promise<((ws: WebSocket) => void) | null>,
     framedBy?: number,
   ) =>
     new Promise<void>((resolve, reject) => {
@@ -172,7 +176,7 @@ async function serve(port: number) {
         if (!parsed) return refuse(socket, "400 Bad Request")
         if (!(await allows(gateRequest(parsed.href, req.headers))))
           return refuse(socket, "403 Forbidden")
-        const accept = upgrade(parsed.pathname, parsed.searchParams)
+        const accept = await upgrade(parsed.pathname, parsed.searchParams)
         if (!accept) return refuse(socket, "404 Not Found")
         sockets.handleUpgrade(req, socket, head, accept)
       })
@@ -191,17 +195,20 @@ async function serve(port: number) {
     listen(
       port,
       (req) => handler(req),
-      (pathname, query) => {
+      async (pathname, query) => {
         const inView = viewRoute(pathname)
-        return (inView?.rest && inView.view.upgrade?.(inView.rest.slice(1), query)) || null
+        return (
+          (inView?.rest && (await inView.view.upgrade?.(inView.rest.slice(1), query))) ||
+          null
+        )
       },
     ),
     listen(
       pagesPort,
       (req) => pagesHandler(req),
-      (pathname, query) => {
+      async (pathname, query) => {
         const rest = pageRoute(pathname)
-        return rest === undefined ? null : pageBackend.upgradePage(rest, query)
+        return rest === undefined ? null : await pageBackend.upgradePage(rest, query)
       },
       port,
     ),
@@ -234,9 +241,11 @@ async function serve(port: number) {
   // notes a page's buttons ask for (views/workspaces/app.ts) open in a
   // window, as `ah tool doc` or `ah tool page` would open them, or on
   // another device, in the tab that asked. Bound either way, so the file's
-  // agent is there before the page loads.
+  // agent is there before the page loads. Like a file the CLI shows, one ah
+  // won't serve is refused.
   const present = presenter({ api: port, pages: pagesPort })
   const openFile: OpenFile = async (path, agent, req) => {
+    if (!(await servableFile(path))) return refused(path)
     const html = fileKind(path) === "page"
     const { files } = html ? pageBackend : docBackend
     const { url, views } = await files.bind(path, agent)

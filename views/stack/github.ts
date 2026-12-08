@@ -5,14 +5,14 @@
 // second or so. And the diff of a PR's title and body from GitHub's to the
 // stack file's, which skepsis shows.
 
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { entryText } from "jjack"
 import { rootFinder } from "../../core/workspace.ts"
 import { jj } from "../../platform/jj.ts"
 import { type Output, run } from "../../platform/proc.ts"
-import { parseStackFile, STACK_FILE } from "./data.ts"
+import { readServable } from "../../platform/servable.ts"
+import { bodyText, parseStackFile, STACK_FILE } from "./data.ts"
 
 export interface GithubPr {
   number: number
@@ -92,7 +92,7 @@ export const forgetGithub = (pagePath: string) => cache.delete(pagePath)
 /** The PRs for the stack file next to `pagePath`, asked for now */
 async function fetchPrs(pagePath: string, gh: GhRun): Promise<GithubPrs> {
   const dir = dirname(pagePath)
-  const file = parseStackFile(await readFile(join(dir, STACK_FILE), "utf8"))
+  const file = parseStackFile(await readServable(join(dir, STACK_FILE)))
   const opened = file.prs.filter((e) => e.pr !== undefined)
   const root = rootFinder()(dir)
   if (!root) throw new Error(`${dir} isn't in a jj workspace`)
@@ -157,7 +157,7 @@ export async function textDiff(
 ): Promise<{ label: string; patch: () => Promise<string> }> {
   const dir = dirname(pagePath)
   const entry = async () => {
-    const { prs } = parseStackFile(await readFile(join(dir, STACK_FILE), "utf8"))
+    const { prs } = parseStackFile(await readServable(join(dir, STACK_FILE)))
     const found = prs.find((e) => e.tip === tip)
     if (!found) throw new Error("not a PR in this stack")
     return found
@@ -173,7 +173,7 @@ export async function textDiff(
     `# ${title}\n\n${body}`.trimEnd() + "\n"
   const patch = async () => {
     const [{ text }, pr] = await Promise.all([
-      entry().then((e) => entryText(e, dir)),
+      entry().then((e) => bodyText(e, dir)),
       github(),
     ])
     const temp = await mkdtemp(join(tmpdir(), "ah-text-diff-"))

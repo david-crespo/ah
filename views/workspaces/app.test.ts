@@ -99,3 +99,11 @@ test("a doc is a markdown or AsciiDoc file in the notes, and a page an HTML one"
   expect(await post({ cwd: ws, file: "plan.md" }, "_ah/other")).toBeNull()
   expect(opened).toEqual([])
 })
+
+test("a workspaces.json that's a link to a key lists nothing", async () => {
+  writeFileSync(join(root, "id_ed25519"), JSON.stringify({ workspaces: [ws] }))
+  symlinkSync(join(root, "id_ed25519"), join(root, "overview", WORKSPACES_FILE))
+  const { opened, post } = app()
+  expect((await post({ cwd: ws, file: "plan.md" }))?.status).toBe(403)
+  expect(opened).toEqual([])
+})

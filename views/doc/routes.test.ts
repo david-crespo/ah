@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, expect, test, vi } from "vitest"
@@ -44,6 +44,25 @@ test("local media: images and video next to the file, outside dot directories", 
     "missing.png",
   ]) {
     expect((await localMedia(draft, p)).status, p).toEqual(404)
+  }
+})
+
+test("local media: nothing in home ah won't serve, by path or through a link", async () => {
+  const realHome = process.env.HOME
+  const home = join(dir, "home")
+  process.env.HOME = home
+  try {
+    const draft = join(home, "repo", "draft.md")
+    await mkdir(join(home, "repo"), { recursive: true })
+    await mkdir(join(home, "Library", "Caches"), { recursive: true })
+    await writeFile(join(home, "repo", "ok.png"), "")
+    await writeFile(join(home, "Library", "Caches", "shot.png"), "")
+    await symlink(join(home, "Library", "Caches", "shot.png"), join(home, "repo", "a.png"))
+    expect((await localMedia(draft, "ok.png")).status).toEqual(200)
+    for (const p of [join(home, "Library", "Caches", "shot.png"), "a.png"])
+      expect((await localMedia(draft, p)).status, p).toEqual(404)
+  } finally {
+    process.env.HOME = realHome
   }
 })
 

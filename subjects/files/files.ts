@@ -20,13 +20,13 @@
 // so they go out when an agent comes back. Threads load the first time
 // they're needed; the log is on disk.
 
-import { stat } from "node:fs/promises"
 import type { WebSocket } from "ws"
 import type { RequestKinds } from "../thread/events.ts"
 import { Thread } from "../thread/thread.ts"
 import { isOneOf } from "../../platform/guards.ts"
 import { fileId } from "../id.ts"
 import { GRACE_MS, Presence } from "../../platform/presence.ts"
+import { servableFile } from "../../platform/servable.ts"
 import { describeAddress, addressAlive } from "../../platform/session.ts"
 import type { Address, AgentId, AgentRef, FileKind, Route, Subject } from "../../model.ts"
 
@@ -208,14 +208,9 @@ export class Files<L extends Live> {
   }
 
   /** The info of a file to show without binding it, like the dashboard's;
-   * null if it isn't a readable file */
+   * null if it isn't a file ah may serve */
   async show(path: string): Promise<FileInfo | null> {
-    try {
-      if (!(await stat(path)).isFile()) return null
-    } catch {
-      return null
-    }
-    return this.info(path)
+    return (await servableFile(path)) ? this.info(path) : null
   }
 
   /** The pages showing the file */

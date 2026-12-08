@@ -15,13 +15,13 @@
 // _ah/branch-name, written from its title, body, and commit descriptions,
 // and the titles of the stack's other PRs, which the page's Name branch field starts with (jjack.ts names it).
 
-import { readFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 import { rootFinder } from "../../core/workspace.ts"
 import { sanitizeTitle } from "../../core/summary.ts"
 import { jj } from "../../platform/jj.ts"
 import { type Output, run } from "../../platform/proc.ts"
+import { readServable } from "../../platform/servable.ts"
 import { type Pr, readStack } from "./data.ts"
 
 const DRAFT_TIMEOUT = 15_000
@@ -125,7 +125,7 @@ export async function draftBranch(
         p === pr ? " (this one)" : p.tipKind === "bookmark" ? ` (branch ${p.tip})` : ""
       return `${p.n}. ${p.title || p.tip}${note}`
     })
-    const body = pr.body ? await readFile(join(dir, pr.body), "utf8").catch(() => "") : ""
+    const body = pr.body ? await readServable(join(dir, pr.body)).catch(() => "") : ""
     const input = [
       BRANCH_PROMPT,
       `## Title\n\n${pr.title}`,

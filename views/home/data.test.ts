@@ -1,4 +1,11 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, test } from "vitest"
@@ -243,6 +250,27 @@ test("a page's home is null without home.json, and a bad file is an error, not a
       ["ah (doc editor, stack)", "running"],
       ["Concierge", "idle"],
     ])
+  } finally {
+    rmSync(dir, { recursive: true })
+  }
+})
+
+test("a home.json or workstreams.md that's a link to a key reads as missing", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "ah-home-")))
+  const page = join(dir, "home", "index.html")
+  try {
+    mkdirSync(join(dir, "home"))
+    writeFileSync(join(dir, "id_ed25519"), JSON.stringify(file))
+    symlinkSync(join(dir, "id_ed25519"), join(dir, "home", "home.json"))
+    expect(await readHome(page, [], null)).toBeNull()
+
+    rmSync(join(dir, "home", "home.json"))
+    writeFileSync(join(dir, "id_rsa"), SAMPLE)
+    const workstreams = join(dir, "id_rsa")
+    writeFileSync(join(dir, "home", "home.json"), JSON.stringify({ ...file, workstreams }))
+    const home = await readHome(page, [], null)
+    expect(home?.projects).toEqual([])
+    expect(home?.errors).toHaveLength(1)
   } finally {
     rmSync(dir, { recursive: true })
   }

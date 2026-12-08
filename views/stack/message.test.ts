@@ -1,5 +1,12 @@
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Entry } from "jjack"
@@ -161,6 +168,17 @@ test("a branch name is drafted from the PR's title, body, commits, and stack, an
   const none = app(said("never-asked"))
   expect(await none.name("other")).toBe("")
   expect(none.calls).toEqual([])
+})
+
+test("a body that's a link to a key reads as missing, so the ai never gets it", async () => {
+  const change = jj("log", "--no-graph", "-r", "two", "-T", "change_id.short(12)")
+  write([{ tip: change, title: "Louder", body: "key.md" }])
+  writeFileSync(join(root, "notes", "id_ed25519"), "# Secret\n\nSECRET\n")
+  symlinkSync(join(root, "notes", "id_ed25519"), join(root, "notes", "key.md"))
+  const { name, calls } = app(said("louder-b\n"))
+  expect(await name(change)).toBe("louder-b")
+  expect(calls[0].input).toContain("## Title\n\nLouder")
+  expect(calls[0].input).not.toContain("SECRET")
 })
 
 test("branchName takes lowercase words joined by hyphens, cut at a word to 30 characters", () => {

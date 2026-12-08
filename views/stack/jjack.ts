@@ -13,11 +13,10 @@
 // page's _ah/take-github, for when both changed since the last push. It
 // overwrites the file's, so it asks in the sheet as a run does.
 
-import { readdir, readFile, rename, writeFile } from "node:fs/promises"
+import { readdir, rename, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import {
   captureOut,
-  entryText,
   JjackError,
   land,
   openContext,
@@ -40,7 +39,15 @@ import type { Confirm, Question } from "../../platform/ask.ts"
 import { isRecord } from "../../platform/guards.ts"
 import { jj, opHeadsDir, repoDir } from "../../platform/jj.ts"
 import { run } from "../../platform/proc.ts"
-import { type Pr, parseStackFile, readStack, STACK_FILE } from "./data.ts"
+import { readServable } from "../../platform/servable.ts"
+import {
+  bodyText,
+  checkBodies,
+  type Pr,
+  parseStackFile,
+  readStack,
+  STACK_FILE,
+} from "./data.ts"
 import { forgetGithub, type GhRun, readGithub } from "./github.ts"
 
 /** jjack's commands on a stack file, run at a workspace's root, which tests
@@ -92,9 +99,11 @@ export async function readStatus(
   const root = rootFinder()(dir)
   if (!root) throw new Error(`${dir} isn't in a jj workspace`)
   const file = join(dir, STACK_FILE)
-  const text = await readFile(file, "utf8")
-  const bodies = parseStackFile(text).prs.map((e) =>
-    e.body ? readFile(join(dir, e.body), "utf8").catch(() => "") : "",
+  const text = await readServable(file)
+  const { prs } = parseStackFile(text)
+  await checkBodies(dir, prs)
+  const bodies = prs.map((e) =>
+    e.body ? readServable(join(dir, e.body)).catch(() => "") : "",
   )
   const ops = (await readdir(await opHeadsDir(root))).join()
   const key = [ops, text, ...(await Promise.all(bodies))].join("\0")
@@ -259,6 +268,8 @@ export async function runJjack(
     const overwriteGithub = ask.overwrite
     let question: Question
     if (ask.command === "submit") {
+      // jjack reads the stack file and its bodies itself
+      await checkBodies(dir, parseStackFile(await readServable(file)).prs)
       // jjack's reads take no snapshot and its submit does, so take one
       // first: the sheet then shows what the submit pushes
       await run("jj", ["util", "snapshot"], { cwd: root })
@@ -384,7 +395,7 @@ async function editEntry(
   edit: (entry: { tip: string; title?: string }) => void,
 ) {
   const path = join(dir, STACK_FILE)
-  const file = JSON.parse(await readFile(path, "utf8")) as { prs: { tip: string }[] }
+  const file = JSON.parse(await readServable(path)) as { prs: { tip: string }[] }
   edit(file.prs.find((e) => e.tip === tip)!)
   // A dotfile, which the page's watch leaves out, then renamed over it
   const temp = join(dir, `.${STACK_FILE}.${process.pid}.tmp`)
@@ -419,9 +430,11 @@ export async function takeGithub(
     })
   busy.add(repo)
   try {
-    const { prs } = parseStackFile(await readFile(join(dir, STACK_FILE), "utf8"))
+    const { prs } = parseStackFile(await readServable(join(dir, STACK_FILE)))
     const entry = prs.find((e) => e.tip === tip)
     if (!entry) throw new Refused(404, "not a PR in this stack")
+    // GitHub's body would be written where the link leads
+    await checkBodies(dir, [entry])
     forgetGithub(pagePath)
     const pr = (await readGithub(pagePath, gh))[tip]
     if (!pr) throw new Refused(409, `${tip} has no PR on GitHub`)
@@ -430,7 +443,7 @@ export async function takeGithub(
         409,
         `${tip} has no body file to write the body of #${pr.number} to: give its entry a body key, then take GitHub's again`,
       )
-    const keyed = (await entryText(entry, dir).catch(() => null))?.source === "key"
+    const keyed = (await bodyText(entry, dir).catch(() => null))?.source === "key"
     // GitHub's title goes to the title key when the title is read from there,
     // or when there's no body file for a heading
     const inKey = keyed || !entry.body

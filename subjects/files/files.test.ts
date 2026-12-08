@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -84,6 +84,10 @@ test("showing a file leaves its binding alone", async () => {
   await files.bind(a, "block:1")
   expect(await files.show(a)).toMatchObject({ agent: "block:1" })
   expect(await files.show(join(dir, "gone.md"))).toEqual(null)
+  // Nor one ah won't serve, like a key behind a link
+  await writeFile(join(dir, "id_ed25519"), "secret")
+  await symlink(join(dir, "id_ed25519"), join(dir, "key.md"))
+  expect(await files.show(join(dir, "key.md"))).toEqual(null)
 })
 
 test("the first page brings up the live state, which stops a while after the last leaves", async () => {

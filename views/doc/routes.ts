@@ -15,6 +15,7 @@ import type { WebSocket } from "ws"
 import { assetPath } from "../../platform/assets.ts"
 import { ClientBundles } from "../../platform/bundle.ts"
 import { plainlyUnder } from "../../platform/paths.ts"
+import { servableFile } from "../../platform/servable.ts"
 import { threadRoute } from "../../subjects/thread/routes.ts"
 import {
   type AgentDirectory,
@@ -22,8 +23,7 @@ import {
   Files,
   locationOf,
 } from "../../subjects/files/files.ts"
-import { fileRoutes } from "../../subjects/files/routes.ts"
-import { pathOf } from "../../subjects/id.ts"
+import { fileRoutes, servedPath } from "../../subjects/files/routes.ts"
 import { type LiveMarkdown, docFiles } from "./files.ts"
 import { fetchBlob, resolveAsset } from "./github.ts"
 import { AGENT, MINE, pick } from "./merge.ts"
@@ -46,16 +46,19 @@ export class DocBackend {
   }
 
   /** `path` for another view's page to show with <ah-markdown>, without
-   * binding it to a session; null if it isn't a readable file */
+   * binding it to a session; null if it isn't a file ah may serve */
   show(path: string): Promise<FileInfo | null> {
     this.#bundles.prebuild("preview.js")
     return this.files.show(path)
   }
 
   /** A file's doc socket, at <id>/doc, or its editor pane's, at <id>/editor */
-  upgrade(rest: string, query: URLSearchParams): ((ws: WebSocket) => void) | null {
+  async upgrade(
+    rest: string,
+    query: URLSearchParams,
+  ): Promise<((ws: WebSocket) => void) | null> {
     const m = rest.match(/^([^/]+)\/(doc|editor)$/)
-    const path = m && pathOf(m[1])
+    const path = m && (await servedPath(m[1]))
     if (!m || !path) return null
     if (m[2] === "editor") {
       return (ws) =>
@@ -180,7 +183,8 @@ export async function ghBlob(q: URLSearchParams): Promise<Response> {
 }
 
 /** Images and videos the file references by local path, relative to it:
- * under $HOME or next to the file, and outside dot directories */
+ * under $HOME or next to the file, outside dot directories, and ones ah may
+ * serve */
 export async function localMedia(filePath: string, p: string): Promise<Response> {
   // The renderer escapes a src: a space or an accent in a screenshot's name
   try {
@@ -190,10 +194,10 @@ export async function localMedia(filePath: string, p: string): Promise<Response>
   }
   const resolved = p.startsWith("/") ? p : join(dirname(filePath), p)
   const notFound = new Response("not found", { status: 404 })
-  let real: string
+  const real = await servableFile(resolved)
+  if (!real) return notFound
   let allowed: string[]
   try {
-    real = await realpath(resolved)
     allowed = await Promise.all([homedir(), dirname(filePath)].map((d) => realpath(d)))
   } catch {
     return notFound

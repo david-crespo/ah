@@ -5,11 +5,11 @@
 // can be looked up is never written: a project's status and the agents are
 // computed on every read, as is which waiting items are postponed.
 
-import { readFile } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import type { AgentId } from "../../model.ts"
 import { type AgentView, isCurrent } from "../../core/agent_view.ts"
 import { isRecord, isString } from "../../platform/guards.ts"
+import { readServable } from "../../platform/servable.ts"
 import { sameProject } from "./names.ts"
 import { isPostponed } from "./postponed.ts"
 
@@ -280,7 +280,7 @@ export function listedFile(
 
 /** The home.json next to `pagePath`, or null if there isn't one */
 export async function readHomeFile(pagePath: string): Promise<string | null> {
-  return await readFile(join(dirname(pagePath), HOME_FILE), "utf8").catch(
+  return await readServable(join(dirname(pagePath), HOME_FILE)).catch(
     (e: NodeJS.ErrnoException) => {
       if (e.code === "ENOENT") return null
       throw e
@@ -306,7 +306,7 @@ export async function readHome(
     errors.push(`${HOME_FILE}: ${(e as Error).message}`)
   }
   const path = workstreamsPath(pagePath, file)
-  const workstreams = await readFile(path, "utf8").then(parseWorkstreams, (e: Error) => {
+  const workstreams = await readServable(path).then(parseWorkstreams, (e: Error) => {
     errors.push(e.message)
     return []
   })

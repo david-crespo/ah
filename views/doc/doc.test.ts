@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { afterEach, beforeEach, expect, test } from "vitest"
@@ -32,6 +32,18 @@ test("splice finds the one changed stretch", () => {
   })
   expect(splice("abc", "abc")).toEqual({ start: 3, delLen: 0, insert: "" })
   expect(splice("aa", "aaa")).toEqual({ start: 2, delLen: 0, insert: "a" })
+})
+
+test("a file swapped for a link to a key isn't read, so no edit notice has it", async () => {
+  const { path, doc } = await markdownFile("notes\n")
+  await mkdir(join(dir, "keys"))
+  await writeFile(join(dir, "keys", "id_ed25519"), "secret\n")
+  await rm(path)
+  await symlink(join(dir, "keys", "id_ed25519"), path)
+  await doc.refresh()
+  expect(doc.text).toEqual("notes\n")
+  expect(doc.takeEdit()).toEqual(null)
+  await expect(LiveDoc.open(path)).rejects.toThrow(path)
 })
 
 test("the edit window covers every change since the last comment, once", async () => {

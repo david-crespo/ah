@@ -11,8 +11,8 @@
 // from a large agent edit from being truncated.
 
 import { type FSWatcher, watch } from "node:fs"
-import { readFile } from "node:fs/promises"
 import { basename, dirname } from "node:path"
+import { readServable } from "../../platform/servable.ts"
 import { lineChanges } from "./merge.ts"
 import { splice } from "./splice.ts"
 
@@ -56,7 +56,7 @@ export class LiveDoc {
     path: string,
     broadcast: (message: string) => void = () => {},
   ): Promise<LiveDoc> {
-    return new LiveDoc(path, await readFile(path, "utf8"), broadcast)
+    return new LiveDoc(path, await readServable(path), broadcast)
   }
 
   /** Pick up the file as it is on disk now; the watcher calls this after a
@@ -64,9 +64,11 @@ export class LiveDoc {
   async refresh() {
     let disk: string
     try {
-      disk = await readFile(this.path, "utf8")
+      disk = await readServable(this.path)
     } catch {
-      return // transiently missing (rename-replace save); next event catches up
+      // Transiently missing (rename-replace save), and the next event catches
+      // up; or now a link to a file ah won't serve, which pages never get
+      return
     }
     if (disk === this.text) return
     this.#windowBase ??= this.text

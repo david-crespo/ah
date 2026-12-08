@@ -9,11 +9,12 @@
 // workspaces of its own repo and those its agent listed.
 
 import { realpathSync } from "node:fs"
-import { readFile, realpath } from "node:fs/promises"
+import { realpath } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { rootFinder } from "../../core/workspace.ts"
 import { isRecord, isString } from "../../platform/guards.ts"
 import { repoDir } from "../../platform/jj.ts"
+import { readServable } from "../../platform/servable.ts"
 import type { OpenFile, PageApp } from "../page/app.ts"
 
 export const WORKSPACES_FILE = "workspaces.json"
@@ -24,9 +25,7 @@ const NOTES_DIR = ".claude/notes"
 /** The workspaces the workspaces.json next to the page at `page` lists;
  * throws on one without `workspaces`, a list of strings */
 async function listed(page: string): Promise<string[]> {
-  const text = await readFile(join(dirname(page), WORKSPACES_FILE), "utf8").catch(
-    () => null,
-  )
+  const text = await readServable(join(dirname(page), WORKSPACES_FILE)).catch(() => null)
   const file: unknown = text === null ? { workspaces: [] } : JSON.parse(text)
   if (
     !isRecord(file) ||

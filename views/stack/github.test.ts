@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { expect, test, vi } from "vitest"
@@ -191,6 +191,48 @@ test("textDiff diffs a PR's title and body from GitHub's to the file's", async (
     )
     await expect(textDiff(page, "fresh")).rejects.toThrow("fresh has no PR on GitHub")
     await expect(textDiff(page, "other")).rejects.toThrow("not a PR in this stack")
+  } finally {
+    rmSync(dir, { recursive: true })
+  }
+})
+
+test("a body or stack file that's a link to a key reads as missing", async () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "ah-stack-github-")))
+  try {
+    execFileSync("jj", ["git", "init"], { cwd: dir, stdio: "pipe" })
+    execFileSync("jj", ["git", "remote", "add", "origin", "https://github.com/o/r"], {
+      cwd: dir,
+      stdio: "pipe",
+    })
+    writeFileSync(
+      join(dir, STACK_FILE),
+      JSON.stringify({ prs: [{ tip: "one", body: "one.md", pr: 7 }] }),
+    )
+    writeFileSync(join(dir, "id_ed25519"), "# One\n\nSECRET\n")
+    symlinkSync(join(dir, "id_ed25519"), join(dir, "one.md"))
+    const node = {
+      number: 7,
+      url: "",
+      state: "OPEN",
+      isDraft: false,
+      title: "One",
+      body: "",
+    }
+    gh.answer = () =>
+      JSON.stringify({
+        data: {
+          repository: { p0: { ...node, reviewDecision: null, commits: { nodes: [] } } },
+        },
+      })
+    const page = join(dir, "index.html")
+    await expect((await textDiff(page, "one")).patch()).rejects.toThrow()
+
+    // A page of its own, so nothing is kept from the first
+    const other = join(dir, "other")
+    execFileSync("mkdir", [other])
+    writeFileSync(join(dir, "id_rsa"), JSON.stringify({ prs: [{ tip: "one", pr: 7 }] }))
+    symlinkSync(join(dir, "id_rsa"), join(other, STACK_FILE))
+    await expect(readGithub(join(other, "index.html"))).rejects.toThrow()
   } finally {
     rmSync(dir, { recursive: true })
   }
