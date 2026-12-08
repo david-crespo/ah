@@ -393,6 +393,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     let configuration = WKWebViewConfiguration()
+    // No window.open or target=_blank without a click or a key
+    configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
     configuration.userContentController.addUserScript(
       WKUserScript(
         source: hoveredLinkScript, injectionTime: .atDocumentEnd, forMainFrameOnly: false))
@@ -668,8 +670,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     guard let url = action.request.url else { return decisionHandler(.allow) }
     let scheme = url.scheme ?? ""
     if !["http", "https", "about", "blob", "data"].contains(scheme) {
-      // Only on a click, so a script can't launch apps
-      if action.navigationType == .linkActivated { NSWorkspace.shared.open(url) }
+      // Only on the person's own click, so a script can't launch apps. Its
+      // click() on a link is linkActivated too, so that isn't the test:
+      // WebKit's own flag is, which is private. Without it, nothing opens.
+      let started = Selector(("_isUserInitiated"))
+      if action.responds(to: started), action.value(forKey: "_isUserInitiated") as? Bool == true {
+        NSWorkspace.shared.open(url)
+      }
       return decisionHandler(.cancel)
     }
     guard action.targetFrame?.isMainFrame == true, scheme == "http" || scheme == "https",
@@ -679,14 +686,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     decisionHandler(.cancel)
   }
 
-  // target=_blank and window.open
+  // target=_blank and window.open, which WebKit only passes on for a click or
+  // a key: a web page, for the browser. A link of another scheme went to its
+  // app above.
   func webView(
     _ webView: WKWebView,
     createWebViewWith configuration: WKWebViewConfiguration,
     for action: WKNavigationAction,
     windowFeatures: WKWindowFeatures
   ) -> WKWebView? {
-    if let url = action.request.url { NSWorkspace.shared.open(url) }
+    if let url = action.request.url, ["http", "https"].contains(url.scheme ?? "") {
+      NSWorkspace.shared.open(url)
+    }
     return nil
   }
 }
