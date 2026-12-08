@@ -108,10 +108,10 @@ export class SkepsisView {
     this.#apps.delete(id)
     if (!app) {
       // A PR text diff is made again each time the page checks for changes
-      const diff = async (): Promise<AppOptions> =>
+      const diff = async () =>
         "prText" in spec
           ? await this.#prText(spec.page, spec.prText, spec.toGithub)
-          : { vcs: "jj", ...spec.diff }
+          : { vcs: "jj" as const, ...spec.diff }
       app = diff().then((options) =>
         this.#create({
           cwd: spec.cwd,
