@@ -13,8 +13,8 @@ jjack's status for the file.
 
 ah's server imports jjack as a library, so the page's buttons work without
 the `jjack` command. You run `jjack` from your shell, so it has to be
-installed, from https://github.com/david-crespo/jjack. The jjack skill is at
-`skills/jjack` in that repository. jjack reads and writes the stack file
+installed, with `npm install --global jjack`. The jjack skill is at
+`skills/jjack` in https://github.com/david-crespo/jjack. jjack reads and writes the stack file
 format of jj-spr, the tool ah used before, so a stack file from jj-spr works
 as it is.
 

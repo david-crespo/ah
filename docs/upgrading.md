@@ -10,15 +10,19 @@ There are three kinds:
 
 A session starting in a workspace with old files is told to run `ah doctor` and to offer the user the changes rather than make them unasked. Setup problems are the user's to fix, so agents aren't told about them. While there are any, the dashboard shows a warning icon, with a popover that lists each problem and the command that fixes it.
 
+## jjack from npm
+
+ah installs [jjack](https://github.com/david-crespo/jjack) from npm, where it used to link a checkout at `../jjack`. Run `npm install` in ah's checkout before restarting the server. The checkout is no longer needed.
+
 ## skepsis from npm
 
 ah installs [skepsis](https://github.com/oxidecomputer/skepsis) from npm, where it used to link a checkout at `../../oxide/skepsis`. Run `npm install` in ah's checkout before restarting the server. The checkout is no longer needed.
 
 ## Stack pages on jjack
 
-Stack pages use [jjack](https://github.com/david-crespo/jjack) as a library in place of the `jj spr` command. Clone it next to ah's checkout, at `../jjack`, and run `npm install` in ah's before restarting the server. Stack files and jj config need no changes. jjack reads and writes jj-spr's stack file format, and each `jjack.*` config key falls back to the key jj-spr reads. Land now runs the sync itself after merging. Sync is still there for PRs merged some other way and for a land whose sync stopped.
+Stack pages use [jjack](https://github.com/david-crespo/jjack) as a library in place of the `jj spr` command. Stack files and jj config need no changes. jjack reads and writes jj-spr's stack file format, and each `jjack.*` config key falls back to the key jj-spr reads. Land now runs the sync itself after merging. Sync is still there for PRs merged some other way and for a land whose sync stopped.
 
-**Setup.** The ah-stack skill refers to the jjack skill, at `skills/jjack` in jjack's checkout, in place of the jj-spr skill. The server needs no `jjack` command, but agents run it from their shell. jjack's README has how to install it. `ah doctor` checks for neither the command nor the skill.
+**Setup.** The ah-stack skill refers to the jjack skill, at `skills/jjack` in jjack's repository, in place of the jj-spr skill. The server needs no `jjack` command, but agents run it from their shell. jjack's README has how to install it. `ah doctor` checks for neither the command nor the skill.
 
 ## skepsis hosted in the server
 
