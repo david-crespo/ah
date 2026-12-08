@@ -5,10 +5,11 @@
 // script can click. The server asks over the Unix socket the window was
 // started with (window.ts) and reads the answer on the same connection.
 // Pages can only reach TCP ports, so none can answer or listen in, and the
-// app's text fields show the question's text as plain strings.
+// app's text fields show the question's text as plain strings. The window
+// comes to the front without its app becoming active, so keys typed in
+// another app stay there and never answer the sheet.
 
 import { createConnection } from "node:net"
-import { activatePid } from "./focus.ts"
 import { windowOf } from "./window.ts"
 
 /** A heading, lines under it, then rows of an ID and a line of text, with
@@ -27,12 +28,7 @@ export type Confirm = (page: URL, question: Question) => Promise<boolean | null>
 
 export const confirmInWindow: Confirm = async (page, question) => {
   const window = windowOf(page)
-  if (!window) return null
-  const answer = ask(window.socket, question)
-  // The sheet is on its window, so that comes forward
-  const failed = await activatePid(window.pid)
-  if (failed) console.error(`ah: couldn't bring the window forward: ${failed}`)
-  return await answer
+  return window ? await ask(window.socket, question) : null
 }
 
 /** The app gives up after 2 minutes; this, a little after, in case it can't */

@@ -26,8 +26,9 @@
 // whether to push a stack's PR: each connection sends one as a line of JSON,
 // the window shows it in a sheet, and the app answers "yes" or "no" on the
 // same connection. Pages can't reach a Unix socket, and no script message
-// handler answers a question, so only a click in the sheet says yes. Escape,
-// Cancel, 2 minutes without an answer, and the server hanging up say no.
+// handler answers a question, so only a click in the sheet says yes. No key
+// does, so a keystroke meant for the page can't. Escape, Cancel, 2 minutes
+// without an answer, and the server hanging up say no.
 
 import AppKit
 import WebKit
@@ -246,8 +247,9 @@ func label(_ text: String, size: CGFloat = 13, weight: NSFont.Weight = .regular)
   return field
 }
 
-/** A question in a sheet on a window: Cancel and its button, which Return
- * clicks. Text is shown as plain strings, never as markup. */
+/** A question in a sheet on a window: Cancel, which Escape clicks, and its
+ * button, which only a click does. Text is shown as plain strings, never as
+ * markup. */
 @MainActor
 final class Asking: NSObject {
   static let width: CGFloat = 520
@@ -298,7 +300,6 @@ final class Asking: NSObject {
     let cancel = NSButton(title: "Cancel", target: nil, action: nil)
     cancel.keyEquivalent = "\u{1b}"
     let yes = NSButton(title: question.button, target: nil, action: nil)
-    yes.keyEquivalent = "\r"
     let spacer = NSView()
     spacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
     let buttons = NSStackView(views: [spacer, cancel, yes])
@@ -312,6 +313,8 @@ final class Asking: NSObject {
     for (view, gap) in gaps { stack.setCustomSpacing(gap, after: view) }
     stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 16, right: 20)
     sheet.contentView = stack
+    // So Space, with keyboard navigation on, presses Cancel
+    sheet.initialFirstResponder = cancel
     NSLayoutConstraint.activate(
       [stack.widthAnchor.constraint(equalToConstant: Asking.width)]
         + views.map { $0.widthAnchor.constraint(equalToConstant: Asking.width - 40) })
@@ -323,6 +326,8 @@ final class Asking: NSObject {
 
   func show() {
     guard let parent else { return answer(false) }
+    // In front without making the app active, so keys typed in another app
+    // stay there
     parent.orderFrontRegardless()
     parent.beginSheet(sheet)
     Task {

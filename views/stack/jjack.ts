@@ -4,7 +4,8 @@
 // page's Push, Land, and Sync buttons, served at the page's _ah/jjack: a
 // button only asks. The server shows what jjack would do in a sheet on the
 // page's window (platform/ask.ts), then runs it only once the person clicks
-// there. A page with no window of ah's, like a browser tab, can't run one.
+// there, and only if jjack would still do what the sheet showed. A page with
+// no window of ah's, like a browser tab, can't run one.
 // One run at a time per repo, counting the time its sheet is up. And naming
 // a new PR's branch, served at the page's _ah/name-branch: a bookmark on its
 // tip's change, which becomes its tip in the stack file, so jjack names the
@@ -15,6 +16,7 @@
 
 import { readdir, rename, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 import {
   captureOut,
   JjackError,
@@ -236,6 +238,9 @@ function statusQuestion(ask: Ask, { entries }: Status): Question {
   return sheet("Land", rows(scope), [how])
 }
 
+/** What a command does, as a refusal says nothing was */
+const DONE = { submit: "pushed", land: "landed", sync: "synced" }
+
 /** Repos with a run waiting on its sheet or running, by repo dir */
 const busy = new Set<string>()
 
@@ -266,30 +271,40 @@ export async function runJjack(
     const file = join(dir, STACK_FILE)
     const upto = ask.tip ?? undefined
     const overwriteGithub = ask.overwrite
-    let question: Question
-    if (ask.command === "submit") {
+    /** What the sheet is made from, read again after a yes: jjack's dry run
+     * of a push, or its status for a land or sync, since land has no dry run
+     * and sync's fetches before the person confirms */
+    const read = async () => {
+      if (ask.command !== "submit") return readStatus(pagePath, jjack, true)
       // jjack reads the stack file and its bodies itself
       await checkBodies(dir, parseStackFile(await readServable(file)).prs)
       // jjack's reads take no snapshot and its submit does, so take one
       // first: the sheet then shows what the submit pushes
       await run("jj", ["util", "snapshot"], { cwd: root })
-      const plan = await jjack
+      return jjack
         .submit(root, file, { upto, overwriteGithub, dryRun: true }, captureOut())
         .catch((e: unknown) => {
           throw e instanceof JjackError ? new Refused(409, e.message) : e
         })
-      question = pushQuestion(ask, plan)
-    } else {
-      // Land has no dry run, and sync's fetches before the person confirms
-      question = statusQuestion(ask, await readStatus(pagePath, jjack, true))
     }
-    const yes = await confirm(page, question)
+    const shown = await read()
+    const yes = await confirm(
+      page,
+      "pullRequests" in shown ? pushQuestion(ask, shown) : statusQuestion(ask, shown),
+    )
     if (yes === null)
       throw new Refused(
         409,
         "Running jjack asks you in ah's window for this page, on the Mac, so it can't run from here: run it from there (ah tool stack opens it)",
       )
     if (!yes) return Response.json({ done: false, output: "cancelled" })
+    // The yes is for what the sheet showed, which a run up to 2 minutes later
+    // may no longer be
+    if (!isDeepStrictEqual(await read(), shown))
+      throw new Refused(
+        409,
+        `The stack changed while the question was open, so nothing was ${DONE[ask.command]}`,
+      )
     const out = captureOut()
     try {
       if (ask.command === "submit") {

@@ -97,10 +97,11 @@ const PLAN = plan(
 type Call = { command: string; root: string; file: string; options?: object }
 
 /** A stack app whose window's sheet answers `answer` (null: there's no
- * window) and records what it asked. Its jjack answers `status` to status
- * and `plan` to a submit's dry run, throwing it if it's an error. A real
- * submit, land, or sync writes a line to its output, then throws `fail` if
- * there is one. ah reads none of their results. `runs` has each of those
+ * window) and records what it asked. Its jjack answers a copy of
+ * `repo.status` to status and of `repo.plan` to a submit's dry run, throwing
+ * it if it's an error, and a test may change either while the sheet is up. A
+ * real submit, land, or sync writes a line to its output, then throws `fail`
+ * if there is one. ah reads none of their results. `runs` has each of those
  * calls. */
 function app(
   answer: (q: Question) => Promise<boolean | null> | boolean | null,
@@ -110,16 +111,17 @@ function app(
     fail,
   }: { status?: Status; plan?: SubmitResult | JjackError; fail?: Error } = {},
 ) {
+  const repo = { status, plan }
   const asked: Question[] = []
   const planned: Call[] = []
   const runs: Call[] = []
   const jjack: Jjack = {
-    status: async () => status,
+    status: async () => structuredClone(repo.status),
     async submit(root, file, options, out) {
       if (options.dryRun) {
         planned.push({ command: "submit", root, file, options })
-        if (plan instanceof JjackError) throw plan
-        return plan
+        if (repo.plan instanceof JjackError) throw repo.plan
+        return structuredClone(repo.plan)
       }
       runs.push({ command: "submit", root, file, options })
       out.line("🔁", "Pushing one")
@@ -158,7 +160,7 @@ function app(
   }
   const push = (tip: string | null, message = "", overwrite = false) =>
     run("submit", tip, message, overwrite)
-  return { run, push, asked, planned, runs }
+  return { run, push, asked, planned, runs, repo }
 }
 
 test("Push shows jjack's dry run, then submits up to the PR", async () => {
@@ -182,6 +184,8 @@ test("Push shows jjack's dry run, then submits up to the PR", async () => {
     more: 0,
     button: "Push",
   })
+  // Again after the yes, the same as the sheet showed
+  expect(planned).toHaveLength(2)
   const options = { upto: "three", overwriteGithub: false, message: "Address review" }
   expect(runs).toEqual([{ command: "submit", root, file, options }])
 })
@@ -299,6 +303,34 @@ test("Sync lists the PRs merged on GitHub, and syncs", async () => {
     button: "Sync",
   })
   expect(runs).toEqual([{ command: "sync", root, file }])
+})
+
+test("a stack that changed while the sheet was up runs nothing", async () => {
+  const pushed = app(() => {
+    pushed.repo.plan = plan(pullRequest("one", 5, "update", "title and body"))
+    return true
+  })
+  expect(await pushed.push("three")).toEqual({
+    status: 409,
+    text: "The stack changed while the question was open, so nothing was pushed",
+  })
+  const changed = { ...STATUS, entries: [{ ...entry("one", 5), commit: "abc" }] }
+  const landed = app(() => {
+    landed.repo.status = changed
+    return true
+  })
+  expect(await landed.run("land", "one")).toEqual({
+    status: 409,
+    text: "The stack changed while the question was open, so nothing was landed",
+  })
+  const synced = app(() => {
+    synced.repo.status = changed
+    return true
+  })
+  expect((await synced.run("sync", null)).text).toBe(
+    "The stack changed while the question was open, so nothing was synced",
+  )
+  for (const { runs } of [pushed, landed, synced]) expect(runs).toEqual([])
 })
 
 test("a run that fails answers 500 with its output and why", async () => {
