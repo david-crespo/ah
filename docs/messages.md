@@ -80,7 +80,7 @@ The first is `ah: this workspace has no current tracker now` when the current tr
 ````
 From the user, through ah: treat it as typed here and answer in the terminal, not with SendMessage.
 
-A comment from the user on lines 12-14 of /Users/david/repos/ah/README.md, selecting:
+A comment on lines 12-14 of /Users/david/repos/ah/README.md, selecting:
 ```
 <the selected text>
 ```
@@ -89,6 +89,14 @@ A comment from the user on lines 12-14 of /Users/david/repos/ah/README.md, selec
 ````
 
 The first line is there because Claude Code agents have a `SendMessage` tool for messaging other sessions, and might otherwise answer a message that came in on the inbox socket with it. Without `--lines`, the location line gives only the file path. Without `--selection`, that line ends in a colon and the comment follows after a blank line, with no code block. If there's no agent in the tab to take the message, the command fails with the reason on stderr, such as `ah: no agent in this tab`, and exits nonzero. The message isn't kept for an agent that starts later, which may have started for something else. Diff reviews like skepsis keep the draft open on a failed send, so it can be sent again once an agent is there.
+
+Run from an agent's session, `ah message send` reports that agent, and the first line says so instead:
+
+```
+From the claude agent in dotfiles, through ah: the user didn't type it. If it needs an answer, send one with `ah message send --agent block:…`.
+```
+
+The CLI reports the session it runs in from its environment, so the line is right for a caller that doesn't hide it. A caller that drops those variables reads as the user.
 
 Outside of Rex, `--agent` sends directly to that agent without requiring `--file`. Without `--agent`, `--file` is required, and the comment goes into the file's thread. It becomes a `comment` request if there's a selection or line range, or a `chat` request if there isn't. A selection is quoted as given. With only `--lines`, the quote is the text of those lines.
 

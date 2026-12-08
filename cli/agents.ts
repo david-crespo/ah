@@ -5,6 +5,7 @@
 
 import { callServer, die, ensureStarted, pickOne, serverUrl } from "./shared.ts"
 import type { AgentId, NearbyAgent } from "../model.ts"
+import { currentAgent } from "../platform/session.ts"
 
 /** A nearby agent as its tab's title has it */
 const agentLine = (a: NearbyAgent) =>
@@ -47,7 +48,8 @@ export async function pickAgentNear(port: number): Promise<AgentId | null> {
  * say whether it took it or it's held for the next one in the tab. With
  * several agents in the tab and none picked, refuse and list them. Outside
  * Rex, if agent is gone, the server sends to an agent in this directory's
- * workspace. */
+ * workspace. The message says it's from the agent session this runs in, if
+ * any, else from the user. */
 export async function sendToTab(
   port: number,
   block: string | null,
@@ -65,6 +67,6 @@ export async function sendToTab(
     }
   }
   await callServer(serverUrl(port, "core/send"), {
-    body: { block, agent, cwd: process.cwd(), text },
+    body: { block, agent, cwd: process.cwd(), text, from: currentAgent() },
   })
 }

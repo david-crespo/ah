@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest"
 import { type Address, fileSubject, type RexState } from "../model.ts"
 import { emptyRegistry, type RegistryEvent } from "./registry.ts"
 import { Core } from "./core.ts"
-import { RELAYED } from "./directory.ts"
+import { relayed } from "./directory.ts"
 import { Upgrades } from "./upgrades.ts"
 
 /** What `ah message send` posted, and whether posts fail, as when the agent's
@@ -287,16 +287,21 @@ test("a shell's pick is where its sends go while it's in the tab", async () => {
   expect(core.registry.picks.has("block:9")).toBe(false)
 })
 
-const sendFrom = async (block: string | null, text: string, agent?: string) =>
+const sendFrom = async (
+  block: string | null,
+  text: string,
+  agent?: string,
+  from?: object,
+) =>
   await core.handle(
     new Request("http://ah/core/send", {
       method: "POST",
-      body: JSON.stringify({ block, agent, text }),
+      body: JSON.stringify({ block, agent, text, from }),
     }),
     "send",
   )
 const posted = () =>
-  inbox.posts.map(({ to, text }) => [to, text.replace(`${RELAYED}\n\n`, "")])
+  inbox.posts.map(({ to, text }) => [to, text.replace(`${relayed(null)}\n\n`, "")])
 const codex = (thread: string) => ({ harness: "codex", thread, pid: null })
 
 test("a message names its agent, which becomes the pane's pick", async () => {
@@ -333,6 +338,33 @@ test("a message with no agent in its tab is refused, not kept for the next", asy
   expect(posted()).toEqual([])
   expect((await sendFrom("block:9", "now")).status).toBe(200)
   expect(posted()).toEqual([[codex("th1"), "now"]])
+})
+
+test("a message sent from an agent's session says it's from that agent", async () => {
+  core.onRex(rex({ t1: ["block:1", "block:2", "block:9"] }))
+  await report(start("codex", "th1", undefined, "block:1"))
+  await report({ ...start("claude", "s2", undefined, "block:2"), label: "dotfiles" })
+  const claude2 = {
+    harness: "claude",
+    session: "s2",
+    block: "block:2",
+    process: "claude-2",
+  }
+  await sendFrom("block:2", "look at this", "block:1", claude2)
+  // An agent that reports only its harness has no id to answer
+  await sendFrom("block:9", "or this", "block:1", {
+    harness: "claude",
+    session: null,
+    block: null,
+    process: null,
+  })
+  // From the user's shell
+  await sendFrom("block:9", "and this", "block:1")
+  expect(inbox.posts.map((p) => p.text)).toEqual([
+    "From the claude agent in dotfiles, through ah: the user didn't type it. If it needs an answer, send one with `ah message send --agent block:2`.\n\nlook at this",
+    "From the claude agent, through ah: the user didn't type it.\n\nor this",
+    "From the user, through ah: treat it as typed here and answer in the terminal, not with SendMessage.\n\nand this",
+  ])
 })
 
 test("a message the agent can't take fails", async () => {

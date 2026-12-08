@@ -34,9 +34,20 @@ import type { AgentDirectory } from "../subjects/files/files.ts"
 import { agentId, blockOf, type Registry } from "./registry.ts"
 import { rootFinder } from "./workspace.ts"
 
-/** Ahead of every plain message `ah message send` relays */
-export const RELAYED =
-  "From the user, through ah: treat it as typed here and answer in the terminal, not with SendMessage."
+/** An agent that sent a message through ah, with what the registry has on
+ * it, which is nothing for one no hook has reported */
+export interface Sender {
+  harness: Harness
+  id?: AgentId
+  label?: string
+}
+
+/** Ahead of every plain message ah relays (`ah message send`, a diff
+ * review's Send): who it's from, an agent or else the user */
+export const relayed = (from: Sender | null) =>
+  from
+    ? `From the ${from.harness} agent${from.label ? ` in ${from.label}` : ""}, through ah: the user didn't type it.${from.id ? ` If it needs an answer, send one with \`ah message send --agent ${from.id}\`.` : ""}`
+    : "From the user, through ah: treat it as typed here and answer in the terminal, not with SendMessage."
 
 const liveTabs = (rex: RexState | null): Set<string> | null =>
   rex?.sessions.length

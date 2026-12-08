@@ -42,7 +42,7 @@ import {
   type RexState,
   type WorkspaceRoot,
 } from "../model.ts"
-import { activeOpencodeTuis, Directory, RELAYED } from "./directory.ts"
+import { activeOpencodeTuis, Directory, relayed, type Sender } from "./directory.ts"
 import { Notices, type Showing, startContext } from "./notices.ts"
 import { Trackers } from "./trackers.ts"
 import { doctorNotice, type Outdated, Upgrades } from "./upgrades.ts"
@@ -582,11 +582,23 @@ export class Core {
       const block = isString(body.block) ? body.block : null
       const agent = isString(body.agent) ? body.agent : null
       const cwd = isString(body.cwd) ? body.cwd : null
+      // `from` is the agent session the CLI says it runs in, or none for the
+      // user's. It's the caller's own word over loopback, so it labels what
+      // an honest caller sends, and one that hides its session reads as the
+      // user.
+      const ref = parseAgentRef(body.from)
+      const id = (ref && agentId(this.registry, ref)) ?? undefined
+      const from = ref && {
+        harness: ref.harness,
+        id,
+        label: id && this.registry.agents.get(id)?.label,
+      }
       try {
         await this.sendTo(
           block ? await this.#targetIn(block, agent) : agent,
           body.text,
           cwd,
+          from,
         )
       } catch (e) {
         const status = e instanceof NoAgent ? 409 : 502
@@ -618,18 +630,19 @@ export class Core {
     )
   }
 
-  /** Post `text` to `agent` as a message from a tool, like
-   * skepsis's Send, or if it's gone, to an agent in the workspace of `cwd`.
-   * Throws NoAgent if there's none to reach. */
+  /** Post `text` to `agent` as a message from a tool, like skepsis's Send,
+   * or from the agent `from`; if it's gone, to an agent in the workspace of
+   * `cwd`. Throws NoAgent if there's none to reach. */
   async sendTo(
     agent: AgentId | null,
     text: string,
     cwd: string | null = null,
+    from: Sender | null = null,
   ): Promise<void> {
     const address = agent && this.directory.reach(agent, cwd)
     if (!address) throw new NoAgent()
     try {
-      await postTo(address, `${RELAYED}\n\n${text}`)
+      await postTo(address, `${relayed(from)}\n\n${text}`)
     } catch (e) {
       throw new Error(`couldn't post to ${agent}: ${e}`)
     }

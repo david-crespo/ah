@@ -66,7 +66,7 @@ const send = new Command("send")
   .summary("Send the user's comment to an agent")
   .description(
     [
-      "Send the user's comment to an agent, as their editor or a diff review does. The text is --text, --text-file, or stdin.",
+      "Send the user's comment to an agent, as their editor or a diff review does. The text is --text, --text-file, or stdin. Run in an agent's session, the message says it's from that agent.",
       "In a Rex pane, or with --agent, it's a plain message. It goes to --agent if given, which also becomes this pane's pick for later sends; else to the pane's pick, or the tab's only agent. With several agents in the tab and no pick, it refuses and lists them (`ah workspace agents`). Outside Rex, if --agent's session is gone, it goes to another agent in that agent's tab, else to the one in this directory's workspace. With no agent there, it fails, saying why, and the message isn't kept for an agent that starts later. With --file, ah writes the message: the file, the lines and the selection, then the text; without it, the text goes as it is, as a diff review sends its prompt.",
       "Outside Rex, as in a markdown page's helix pane, --file is required and the comment goes into the file's thread, as one made on its page: on the selection, or the lines, or the whole file without either. It goes to the agent the file is bound to, or waits for one.",
       "Prints `sent`; on a thread, `sent`, `held` when it waits, or `batched`, with the request's id.",
@@ -169,5 +169,5 @@ export function comment(
   const quote = selection
     ? `, selecting:\n\`\`\`\n${selection.trimEnd()}\n\`\`\`\n\n`
     : ":\n\n"
-  return `A comment from the user on ${place}${quote}${text}`
+  return `A comment on ${place}${quote}${text}`
 }
