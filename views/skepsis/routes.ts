@@ -96,11 +96,7 @@ export class SkepsisView {
     }
     const url = new URL(req.url)
     url.pathname = `/${sub}`
-    const res = await app.fetch(new Request(url, req))
-    // A copy, since a response's headers may not be changeable
-    const framed = new Response(res.body, res)
-    framed.headers.set("content-security-policy", "frame-ancestors 'none'")
-    return framed
+    return await app.fetch(new Request(url, req))
   }
 
   #app(id: string, spec: DiffSpec): Promise<App> {

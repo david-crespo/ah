@@ -1,4 +1,5 @@
 import { once } from "node:events"
+import { writeFileSync } from "node:fs"
 import { type IncomingMessage, request } from "node:http"
 import { expect, onTestFinished, test } from "vitest"
 import { WebSocket } from "ws"
@@ -24,7 +25,7 @@ test("a remote page socket receives its thread and rejects the wrong origin or l
   const server = await startRemoteServer()
   onTestFinished(server.stop)
   const { pages } = server
-  const url = await server.bindPage("<p>socket</p>")
+  const url = await server.bind("index.html", "<p>socket</p>")
   const connect = (origin: string, user = login) =>
     new WebSocket(`ws://127.0.0.1:${pages}${url}_ah/socket`, {
       origin,
@@ -44,4 +45,23 @@ test("a remote page socket receives its thread and rejects the wrong origin or l
   ]) {
     await expect(once(connect(source, user), "open")).rejects.toThrow("403")
   }
+})
+
+test("nothing may frame the API port, and only the dashboard the pages port", async () => {
+  const server = await startRemoteServer()
+  onTestFinished(server.stop)
+  const csp = async (url: string) =>
+    (await fetch(url)).headers.get("content-security-policy")
+  const doc = server.origin + (await server.bind("doc.md", "![shot](shot.png)"))
+  writeFileSync(`${server.root}/shot.png`, "")
+  const none = "frame-ancestors 'none'"
+  expect(await csp(doc)).toBe(none)
+  expect(await csp(`${server.origin}/status`)).toBe(none)
+  // Local media keeps its own policy as well
+  expect(await csp(`${doc}local?path=shot.png`)).toBe(`sandbox, ${none}`)
+  const page = await server.bind("index.html", "<p>page</p>")
+  const api = server.pages - 1
+  expect(await csp(`http://127.0.0.1:${server.pages}${page}`)).toBe(
+    `frame-ancestors 'self' http://localhost:${api} http://127.0.0.1:${api} https://${host}:${api}`,
+  )
 })

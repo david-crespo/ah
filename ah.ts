@@ -150,7 +150,8 @@ async function serve(port: number) {
     socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`)
   }
 
-  /** Serve one port, taking only the requests its gate allows */
+  /** Serve one port, taking only the requests its gate allows, in frames
+   * only on `framedBy`'s pages */
   const listen = (
     p: number,
     fetch: (req: Request) => Response | Promise<Response>,
@@ -165,10 +166,19 @@ async function serve(port: number) {
         await ready
         return await tailscale.allows(p, framedBy, req)
       }
-      const gated = async (req: Request) =>
-        (await allows(gateRequest(req.url, req.headers)))
-          ? fetch(req)
+      const gated = async (req: Request) => {
+        const res = (await allows(gateRequest(req.url, req.headers)))
+          ? await fetch(req)
           : new Response("forbidden", { status: 403 })
+        // A copy, since a redirect's headers can't be changed. Appended, so
+        // a response's own policy applies too.
+        const framed = new Response(res.body, res)
+        framed.headers.append(
+          "content-security-policy",
+          frameAncestors(framedBy, tailscale.current),
+        )
+        return framed
+      }
       const server = nodeServe({ fetch: gated, port: p, hostname: "127.0.0.1" }, () =>
         resolve(),
       )
@@ -386,7 +396,7 @@ async function serve(port: number) {
   }
 
   // The pages port has only what html pages load
-  const pagesRoutes = (req: Request) => {
+  const pagesHandler = (req: Request) => {
     const { pathname } = new URL(req.url)
     const script = pageBackend.publicScript(pathname)
     if (script) return script
@@ -398,15 +408,6 @@ async function serve(port: number) {
     if (pathname === "/home.css") return cssResponse(homeCss)
     return new Response("not found", { status: 404 })
   }
-  // The dashboard frames them (its gate takes those loads), and nothing else may
-  const pagesHandler = async (req: Request) => {
-    const res = await pagesRoutes(req)
-    // A copy, since a redirect's headers can't be changed
-    const framed = new Response(res.body, res)
-    framed.headers.set("content-security-policy", frameAncestors(port, tailscale.current))
-    return framed
-  }
-
   writePidFile(defaultFiles(), port)
   console.error(`ah: serving http://127.0.0.1:${port} (pid ${process.pid})`)
   console.error(`ah: serving html pages on http://127.0.0.1:${pagesPort}`)

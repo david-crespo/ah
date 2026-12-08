@@ -64,16 +64,19 @@ export async function startRemoteServer() {
       throw new Error("ah failed to start: " + log)
     }
     const origin = `http://127.0.0.1:${api}`
-    async function bindPage(contents: string) {
-      const path = join(root, "index.html")
+    /** Write `name` in the server's home and show it: an html page on the
+     * pages port, anything else as a doc on the API port */
+    async function bind(name: string, contents: string) {
+      const path = join(root, name)
       writeFileSync(path, contents)
-      const res = await fetch(origin + "/view/page/files", {
+      const kind = name.endsWith(".html") ? "page" : "doc"
+      const res = await fetch(`${origin}/view/${kind}/files`, {
         method: "POST",
         body: JSON.stringify({ path, address: null }),
       })
       if (!res.ok) throw new Error(await res.text())
       return ((await res.json()) as { url: string }).url
     }
-    return { origin, pages, bindPage, stop }
+    return { origin, pages, root, bind, stop }
   }
 }

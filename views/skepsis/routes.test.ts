@@ -72,7 +72,6 @@ test("the app sees its own path, the query, and the body", async () => {
     method: "POST",
     body: "hi",
   })
-  expect(res.headers.get("content-security-policy")).toBe("frame-ancestors 'none'")
 })
 
 test("the same diff has the same id and one app, and its Send goes to send", async () => {

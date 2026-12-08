@@ -93,12 +93,15 @@ export function requestGate(
 }
 
 /** The CSP for every response on a port whose gate takes frames from
- * `framedBy`'s pages: only those, and its own, may frame it */
-export const frameAncestors = (framedBy: number, tailscale: Tailscale | null = null) =>
-  `frame-ancestors 'self' ${[
-    ...local(framedBy).map((h) => `http://${h}`),
-    ...(tailscale ? [`https://${tailscale.host}:${framedBy}`] : []),
-  ].join(" ")}`
+ * `framedBy`'s pages: only those, and its own, may frame it. With no
+ * `framedBy`, nothing may. */
+export const frameAncestors = (framedBy?: number, tailscale: Tailscale | null = null) =>
+  framedBy === undefined
+    ? "frame-ancestors 'none'"
+    : `frame-ancestors 'self' ${[
+        ...local(framedBy).map((h) => `http://${h}`),
+        ...(tailscale ? [`https://${tailscale.host}:${framedBy}`] : []),
+      ].join(" ")}`
 
 /** A redirect to `location`, a path on the request's own origin. Relative,
  * since `req.url` says http:// even for a client that came in over HTTPS. */
