@@ -47,7 +47,8 @@ export function createMarkdown() {
   }
   // Stamp block elements with their source line range so a page can match
   // blocks across re-renders (to flash what changed). Nested renders (conflict
-  // panels) set env.nested, where the lines are meaningless.
+  // panels, and text the diff mode removed) set env.nested, where the lines
+  // are meaningless.
   md.core.ruler.push("data_line", (state) => {
     if (state.env.nested) return true
     for (const token of state.tokens) {
@@ -78,15 +79,21 @@ export function createMarkdown() {
   })
   // Each side's label is a button that picks it (preview.ts), labelled by
   // CSS so the label isn't in the text. The marker's source, and which of the
-  // markers with that source it is, say where it is in the file.
+  // markers with that source it is, say where it is in the file. A nested
+  // render's markers aren't counted, since they're elsewhere in the file or
+  // not in it at all, so they get no buttons.
   md.renderer.rules.merge_conflict = (tokens, idx, _opts, env) => {
     const { source, mine, agent } = tokens[idx].meta
+    const pick = (name: string) =>
+      env.nested ? "" : `<button class="merge-pick" data-side="${name}"></button>`
+    const side = (name: string, text: string) =>
+      `<span class="merge-${name}"${text ? "" : " data-empty"}>${pick(name)}${inline(text, env)}</span>`
+    const sides = side(MINE, mine) + side(AGENT, agent)
+    if (env.nested) return `<span class="merge-conflict">${sides}</span>`
     const seen: Map<string, number> = (env.mergeConflicts ??= new Map())
     const nth = seen.get(source) ?? 0
     seen.set(source, nth + 1)
-    const side = (name: string, text: string) =>
-      `<span class="merge-${name}"${text ? "" : " data-empty"}><button class="merge-pick" data-side="${name}"></button>${inline(text, env)}</span>`
-    return `<span class="merge-conflict" data-source="${md.utils.escapeHtml(source)}" data-nth="${nth}">${side(MINE, mine)}${side(AGENT, agent)}</span>`
+    return `<span class="merge-conflict" data-source="${md.utils.escapeHtml(source)}" data-nth="${nth}">${sides}</span>`
   }
   // The diff mode's marks around changed words (diff.ts): the old words,
   // from env.diff, then the new ones, which parse as part of their paragraph
@@ -108,7 +115,9 @@ export function createMarkdown() {
   })
   md.renderer.rules.diff_open = (tokens, idx, _opts, env) => {
     const { old } = tokens[idx].meta
-    const del = old ? `<del class="diff-old">${inline(old, env)}</del>` : ""
+    const del = old
+      ? `<del class="diff-old">${inline(old, { ...env, nested: true })}</del>`
+      : ""
     return `${del}<ins class="diff-new">`
   }
   md.renderer.rules.diff_close = () => "</ins>"
@@ -156,7 +165,7 @@ export function createMarkdown() {
     },
     { alt: ["paragraph", "reference", "blockquote", "list"] },
   )
-  md.renderer.rules.conflict = (tokens, idx, _opts, _env, self) => {
+  md.renderer.rules.conflict = (tokens, idx, _opts, env, self) => {
     const t = tokens[idx]
     const conflict: Conflict = t.meta
     const esc = md.utils.escapeHtml
@@ -165,12 +174,14 @@ export function createMarkdown() {
         ? ` data-changed="${esc(JSON.stringify(p.changed))}"`
         : ""
       // The editor pane's merge's sides look like its inline markers, with
-      // their label a button that picks the side
+      // their label a button that picks the side. A nested render has no
+      // data-line for the pick to go by (preview.ts), so its label is plain.
       const merged = p.label === MINE || p.label === AGENT
       const side = merged ? ` data-side="${p.label}"` : ""
-      const label = merged
-        ? `<button class="conflict-label merge-pick" data-side="${p.label}"></button>`
-        : `<div class="conflict-label">${esc(p.label)}</div>`
+      const label =
+        merged && !env.nested
+          ? `<button class="conflict-label merge-pick" data-side="${p.label}"></button>`
+          : `<div class="conflict-label">${esc(p.label)}</div>`
       return (
         `<section class="conflict-panel" data-kind="${p.kind}"${side}${changed}>` +
         label +

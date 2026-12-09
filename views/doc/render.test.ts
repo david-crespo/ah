@@ -49,6 +49,19 @@ test("a merge conflict says which of the same ones it is", () => {
   expect(nths.map((m) => m[1])).toEqual(["0", "0", "1"])
 })
 
+test("a merge conflict the diff removed has no buttons, and doesn't count", () => {
+  const html = md.render(`${OPEN}0}new${CLOSE} {~~a~>b~~}`, {
+    diff: { old: ["{~~a~>b~~}"] },
+  })
+  expect(html.match(/merge-pick/g)).toHaveLength(2)
+  expect([...html.matchAll(/data-nth="(\d)"/g)].map((m) => m[1])).toEqual(["0"])
+  const removed = (text: string) => md.render(text, { nested: true })
+  expect(removed("{~~a~>b~~}")).not.toContain("merge-pick")
+  expect(removed("<<<<<<< mine\nA\n=======\nB\n>>>>>>> agent\n")).not.toContain(
+    "merge-pick",
+  )
+})
+
 test("frontmatter shows as a table of its keys", () => {
   const html = md.render(
     "---\nname: matrix\ndescription: Read and search\n  message history\n---\n\n# matrix\n",
