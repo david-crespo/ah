@@ -159,9 +159,10 @@ or a land's sync stopped. It runs that sync alone.
 
 Clicking a button opens a native sheet in ah's window for the page, listing
 what the command will do. Only confirming there runs it. jjack's log then
-shows on the page. In a browser tab, the buttons are disabled, since only ah's window
-can show the sheet. Push, Land, and Sync also fail from a phone, since they
-ask for confirmation in a sheet on the Mac's window.
+shows on the page. Only ah's window on the machine that serves the page can
+show the sheet, so anywhere else, as in a browser tab, on a phone, or in a
+desk's window for a host's page, the page has none of these buttons and no
+message field.
 
 These are the user's actions. Never call the page's routes for them. When the
 user asks you to push, run `jjack submit <file> [--upto <tip>] [-m '<message>']`

@@ -27,11 +27,13 @@
 // the message: Update, or Merge … when the update is a merge. With more than
 // one PR, Push all under the title pushes them all. Land and Sync go through
 // the same sheet, and Land syncs once its PRs have landed. Outside ah's
-// window, as in a browser tab, there's no sheet to confirm in, so the
-// buttons say so. A PR whose title or body changed both in the stack file
-// and on GitHub since the last push, which jjack won't push, has a choice in
-// place of its Push button: push the file's over GitHub's, or take GitHub's
-// into the file. The server asks in the same sheet for both. An open PR
+// window on the machine that serves the page, as in a browser tab, on a
+// phone, or in a desk's window for a host's page, there's no sheet to
+// confirm in, so the page has none of these buttons and no message field.
+// A PR whose title or body changed both in the stack file and on GitHub
+// since the last push, which jjack won't push, has a choice in place of its
+// Push button: push the file's over GitHub's, or take GitHub's into the
+// file. The server asks in the same sheet for both. An open PR
 // whose title or body differs from the file's has a Diff button, which opens
 // the diff from GitHub's to the file's in skepsis: in that choice, or else
 // after the note on what a push does with them.
@@ -208,8 +210,16 @@ const runs = new Map<string, Action | RunResult>()
 const ALL = "*"
 const running = (key: string) => typeof runs.get(key) === "string"
 
-/** In ah's own window, whose sheet a run is confirmed in */
-const inWindow = new URLSearchParams(location.search).get("in") === "window"
+/** Whether the page is in ah's window on the machine that serves it, the
+ * only place a run can be confirmed, since the server asks in the sheet of
+ * a window on its own machine (platform/ask.ts). The query only tells a
+ * window from a tab there. A page from another machine, as on a phone or a
+ * host's page in a desk's window, is never at a loopback origin, whatever
+ * its query says. Anywhere else the page has no run buttons and no message
+ * field. */
+const canRun =
+  (location.hostname === "127.0.0.1" || location.hostname === "localhost") &&
+  new URLSearchParams(location.search).get("in") === "window"
 
 /** What jjack says of the PR with `tip`, once it has answered */
 const statusOf = (tip: string): StatusEntry | undefined =>
@@ -229,8 +239,9 @@ function needsPush(pr: Pr): boolean {
 const RUNNING = { submit: "Pushing…", land: "Landing…", sync: "Syncing…", take: "Taking…" }
 
 /** A button that runs `command` for `key`, a PR's tip or ALL, disabled
- * while a run for `key` is out. With `overwrite`, a push replaces titles and
- * bodies edited on GitHub with the stack file's. */
+ * while a run for `key` is out, or nothing where runs can't be confirmed.
+ * With `overwrite`, a push replaces titles and bodies edited on GitHub with
+ * the stack file's. */
 function runButton(
   command: Action,
   key: string,
@@ -238,16 +249,12 @@ function runButton(
   title: string,
   overwrite = false,
 ): string {
-  const out = runs.get(key)
-  const [text, tooltip] = !inWindow
-    ? [
-        `${label} in ah's window`,
-        "This is confirmed in ah's window for this page: open it with ah tool stack",
-      ]
-    : out === command
+  if (!canRun) return ""
+  const [text, tooltip] =
+    runs.get(key) === command
       ? [RUNNING[command], "Waiting for you to confirm in the window's sheet, then running"]
       : [label, `${title}, once you confirm in the window`]
-  return `<button type="button" class="push-button${inWindow ? "" : " elsewhere"}" data-run="${command}"${overwrite ? " data-overwrite" : ""} data-for="${escapeHtml(key)}" title="${escapeHtml(tooltip)}"${running(key) || !inWindow ? " disabled" : ""}>${text}</button>`
+  return `<button type="button" class="push-button" data-run="${command}"${overwrite ? " data-overwrite" : ""} data-for="${escapeHtml(key)}" title="${escapeHtml(tooltip)}"${running(key) ? " disabled" : ""}>${text}</button>`
 }
 
 /** The Push button for one PR, which pushes the ones below it too */
@@ -422,8 +429,10 @@ const typed = new Map<string, string>()
 /** The message field for a push of the PRs up to the `n`th, by Push
  * button `key`, when the push adds commits to an open PR: blank until a
  * draft comes, which the server asks a model for. Left blank, jjack picks
- * the message: Update, or Merge … when the update is a merge. */
+ * the message: Update, or Merge … when the update is a merge. Nothing, and
+ * no draft, where runs can't be confirmed. */
 function messageField(n: number, key: string): string {
+  if (!canRun) return ""
   const updates = prRows.filter(
     (p) =>
       p.n <= n &&

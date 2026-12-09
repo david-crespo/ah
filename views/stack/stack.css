@@ -639,10 +639,6 @@ main button.push-button:disabled {
   opacity: 0.6;
   cursor: progress;
 }
-/* Outside ah's window, where there's no sheet to confirm in */
-main button.push-button.elsewhere {
-  cursor: default;
-}
 /* What jjack said about the last run from here, with a button
    that dismisses it in its corner */
 main .push-log {
