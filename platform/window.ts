@@ -39,6 +39,11 @@ export interface WindowOptions {
   color: string
   /** Fill a display without the pointer, if there is one */
   otherDisplay?: boolean
+  /** For a host's page, the host's two origins: the window stays on them
+   * instead of loopback, loads nothing from loopback, and listens for no
+   * questions, as this machine's server has none for a page it doesn't
+   * serve */
+  origins?: string[]
 }
 
 const BINARY = "Contents/MacOS/ah-webview"
@@ -160,10 +165,11 @@ export async function openWindow(
     options.badge,
     "--color",
     options.color,
-    "--socket",
-    newSocketPath(),
     ...(focus.take ? ["--focus"] : []),
     ...(options.otherDisplay ? ["--other-display"] : []),
+    ...(options.origins
+      ? options.origins.flatMap((origin) => ["--origin", origin])
+      : ["--socket", newSocketPath()]),
   ])
 }
 

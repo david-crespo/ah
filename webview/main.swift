@@ -6,13 +6,16 @@
 // after a -g launch. --focus makes its window key.
 //
 //   ah-webview --url URL [--focus] [--other-display] [--badge TEXT] [--color HEX]
-//              [--socket PATH]
+//              [--socket PATH] [--origin ORIGIN]...
 //
 // --other-display fills a display without the pointer, preferring the
 // built-in one. --badge and --color draw the Dock icon. The window stays on
-// the loopback hosts. A click on a link off them opens it in the default
-// browser, and on a link of another scheme (mailto:) in its app. ⌘[ and ⌘]
-// go back and forward.
+// the --origin origins (a host's two ports, for a page a host showed), or
+// with none, on the loopback hosts. A click on a link off them opens it in
+// the default browser, and on a link of another scheme (mailto:) in its app.
+// With --origin, nothing in the page loads from a loopback host
+// (loopbackRules), and the page waits until that's in place. ⌘[ and ⌘] go
+// back and forward.
 //
 // ⌘F opens a find bar over the page's top right corner, for any page, and
 // ⌘G and ⇧⌘G go to the next and previous match. A page that handles ⌘F
@@ -41,6 +44,8 @@ struct Options {
   var badge: String?
   var color = NSColor.systemIndigo
   var socket: String?
+  /** As `origin(of:)` gives them */
+  var origins: [String] = []
 }
 
 func parseOptions(_ args: [String]) -> Options? {
@@ -55,6 +60,10 @@ func parseOptions(_ args: [String]) -> Options? {
     case "--badge": options.badge = rest.popFirst()
     case "--color": if let c = rest.popFirst().flatMap(color(hex:)) { options.color = c }
     case "--socket": options.socket = rest.popFirst()
+    case "--origin":
+      if let o = rest.popFirst().flatMap(URL.init(string:)).flatMap(origin(of:)) {
+        options.origins.append(o)
+      }
     default: break  // LaunchServices may add its own, like -psn_…
     }
   }
@@ -98,11 +107,45 @@ func otherScreen() -> NSScreen? {
   return others.first { $0.localizedName.hasPrefix("Built-in") } ?? others.first
 }
 
-/** ah's own servers and the pages they serve */
-func isLocal(_ url: URL) -> Bool {
+/** A URL's scheme, host, and port, or nil if it has no port of its own */
+func origin(of url: URL) -> String? {
+  guard let scheme = url.scheme?.lowercased(), let host = url.host()?.lowercased(),
+    let port = url.port
+  else { return nil }
+  return "\(scheme)://\(host):\(port)"
+}
+
+/** ah's own servers and the pages they serve: exactly one of `origins`, or
+ * with none, on loopback. A host's window leaves out loopback, which is the
+ * desk's and not the host's. */
+func isOwn(_ url: URL, origins: [String]) -> Bool {
+  if !origins.isEmpty { return origin(of: url).map(origins.contains) ?? false }
   guard let host = url.host() else { return false }
   return host == "127.0.0.1" || host == "localhost" || host.hasSuffix(".localhost")
 }
+
+/** Content rules for a host's window that block every load from a loopback
+ * host, of any type, in any frame, so a page from another machine can't
+ * reach this Mac's own servers. WebKit's url-filter has no disjunction, so
+ * each host is a rule of its own, after the scheme and any user info:
+ * 127.0.0.0/8, 0.0.0.0, localhost and names under it, with or without a
+ * trailing dot, and IPv6 addresses that start with ::, which has ::1, ::,
+ * and IPv4-mapped ones. The rules match the parsed URL, where a host like
+ * 127.1 or 2130706433 is already 127.0.0.1. A name whose DNS points at
+ * loopback still gets through. */
+let loopbackRules: String = {
+  let hosts = [
+    #"127\.[0-9]+\.[0-9]+\.[0-9]+[:/]"#,
+    #"0\.0\.0\.0[:/]"#,
+    #"localhost\.?[:/]"#,
+    #"[^/:@]+\.localhost\.?[:/]"#,
+    #"\[::"#,
+  ]
+  let rules = hosts.map {
+    ["trigger": ["url-filter": #"^[a-z]+://([^/@]*@)?"# + $0], "action": ["type": "block"]]
+  }
+  return String(decoding: try! JSONSerialization.data(withJSONObject: rules), as: UTF8.self)
+}()
 
 /** Whether the person's own click or key started `action`. A script's
  * click() on a link is linkActivated too, so that isn't the test: WebKit's
@@ -445,7 +488,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     titleObservation = webView.observe(\.title) { [weak self] webView, _ in
       MainActor.assumeIsolated { self?.window.title = webView.title ?? "" }
     }
-    webView.load(URLRequest(url: options.url))
+    if options.origins.isEmpty {
+      webView.load(URLRequest(url: options.url))
+    } else {
+      let controller = configuration.userContentController
+      Task { await loadBlockingLoopback(controller) }
+    }
     if let path = options.socket { listenForQuestions(path) }
 
     if options.focus {
@@ -454,6 +502,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     } else {
       // In front of other apps' windows, but the keyboard stays where it is
       window.orderFrontRegardless()
+    }
+  }
+
+  /** Add `loopbackRules` to `controller`, the web view's, then load the
+   * page. They compile asynchronously, and the page waits for them. If they
+   * don't compile, the window says so and loads nothing. */
+  func loadBlockingLoopback(_ controller: WKUserContentController) async {
+    do {
+      guard
+        let rules = try await WKContentRuleListStore.default().compileContentRuleList(
+          forIdentifier: "loopback", encodedContentRuleList: loopbackRules)
+      else { throw CocoaError(.featureUnsupported) }
+      controller.add(rules)
+      webView.load(URLRequest(url: options.url))
+    } catch {
+      showOverlay(
+        "Not loading this page, since the window couldn't block its loads\n"
+          + "from this Mac's own servers\n\(options.url.absoluteString)\n\n"
+          + error.localizedDescription)
     }
   }
 
@@ -598,15 +665,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
   /** Say the server can't be reached, over the page, and try again in 2s */
   func showUnreachable(_ error: Error) {
+    showOverlay(
+      "Can't reach ah's server\n\(options.url.absoluteString)\n\n"
+        + "\(error.localizedDescription)\nTrying again every 2 seconds")
+    Task {
+      try? await Task.sleep(for: .seconds(2))
+      webView.load(URLRequest(url: options.url))
+    }
+  }
+
+  /** `text` over the page, in place of any shown before */
+  func showOverlay(_ text: String) {
     overlay?.removeFromSuperview()
     let box = NSView(frame: webView.bounds)
     box.autoresizingMask = [.width, .height]
     box.wantsLayer = true
     box.layer?.backgroundColor = NSColor(white: 0.07, alpha: 0.94).cgColor
-    let label = NSTextField(
-      wrappingLabelWithString:
-        "Can't reach ah's server\n\(options.url.absoluteString)\n\n"
-        + "\(error.localizedDescription)\nTrying again every 2 seconds")
+    let label = NSTextField(wrappingLabelWithString: text)
     label.alignment = .center
     label.textColor = .white
     label.font = .systemFont(ofSize: 14)
@@ -619,10 +694,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     ])
     webView.addSubview(box)
     overlay = box
-    Task {
-      try? await Task.sleep(for: .seconds(2))
-      webView.load(URLRequest(url: options.url))
-    }
   }
 
   /** A failure to reach the server, rather than a load this app stopped */
@@ -687,7 +758,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     let web = ["http", "https", "about", "blob", "data"].contains(scheme)
     let offOrigin =
       action.targetFrame?.isMainFrame == true && (scheme == "http" || scheme == "https")
-      && !isLocal(url)
+      && !isOwn(url, origins: options.origins)
     if web && !offOrigin { return decisionHandler(.allow) }
     if isUserInitiated(action) { NSWorkspace.shared.open(url) }
     decisionHandler(.cancel)
@@ -710,7 +781,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 }
 
 guard let options = parseOptions(Array(CommandLine.arguments.dropFirst())) else {
-  FileHandle.standardError.write("usage: ah-webview --url URL [--focus] [--other-display] [--badge TEXT] [--color HEX] [--socket PATH]\n".data(using: .utf8)!)
+  FileHandle.standardError.write("usage: ah-webview --url URL [--focus] [--other-display] [--badge TEXT] [--color HEX] [--socket PATH] [--origin ORIGIN]...\n".data(using: .utf8)!)
   exit(2)
 }
 // Held keys repeat, as in a terminal, so holding j in the Helix pane keeps
