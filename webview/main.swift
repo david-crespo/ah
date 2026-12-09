@@ -9,9 +9,10 @@
 //              [--socket PATH]
 //
 // --other-display fills a display without the pointer, preferring the
-// built-in one. --badge and --color draw the Dock icon. Links off the
-// loopback hosts open in the default browser, and links of other schemes
-// (mailto:) in their apps. ⌘[ and ⌘] go back and forward.
+// built-in one. --badge and --color draw the Dock icon. The window stays on
+// the loopback hosts. A click on a link off them opens it in the default
+// browser, and on a link of another scheme (mailto:) in its app. ⌘[ and ⌘]
+// go back and forward.
 //
 // ⌘F opens a find bar over the page's top right corner, for any page, and
 // ⌘G and ⇧⌘G go to the next and previous match. A page that handles ⌘F
@@ -101,6 +102,14 @@ func otherScreen() -> NSScreen? {
 func isLocal(_ url: URL) -> Bool {
   guard let host = url.host() else { return false }
   return host == "127.0.0.1" || host == "localhost" || host.hasSuffix(".localhost")
+}
+
+/** Whether the person's own click or key started `action`. A script's
+ * click() on a link is linkActivated too, so that isn't the test: WebKit's
+ * own flag is, which is private. */
+func isUserInitiated(_ action: WKNavigationAction) -> Bool {
+  let started = Selector(("_isUserInitiated"))
+  return action.responds(to: started) && action.value(forKey: "_isUserInitiated") as? Bool == true
 }
 
 func menuItem(_ title: String, _ action: Selector, _ key: String = "") -> NSMenuItem {
@@ -666,7 +675,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
   // The page's own frames go anywhere on the web; the window itself stays on
   // ah's pages. A link of another scheme, like mailto: or vscode:, is the
   // app's for that scheme: loaded here, it would fail and read as ah's
-  // server being down.
+  // server being down. Either opens elsewhere only on the person's own click,
+  // so a script or a redirect can't launch apps or send the browser anywhere.
   func webView(
     _ webView: WKWebView,
     decidePolicyFor action: WKNavigationAction,
@@ -674,20 +684,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
   ) {
     guard let url = action.request.url else { return decisionHandler(.allow) }
     let scheme = url.scheme ?? ""
-    if !["http", "https", "about", "blob", "data"].contains(scheme) {
-      // Only on the person's own click, so a script can't launch apps. Its
-      // click() on a link is linkActivated too, so that isn't the test:
-      // WebKit's own flag is, which is private. Without it, nothing opens.
-      let started = Selector(("_isUserInitiated"))
-      if action.responds(to: started), action.value(forKey: "_isUserInitiated") as? Bool == true {
-        NSWorkspace.shared.open(url)
-      }
-      return decisionHandler(.cancel)
-    }
-    guard action.targetFrame?.isMainFrame == true, scheme == "http" || scheme == "https",
-      !isLocal(url)
-    else { return decisionHandler(.allow) }
-    NSWorkspace.shared.open(url)
+    let web = ["http", "https", "about", "blob", "data"].contains(scheme)
+    let offOrigin =
+      action.targetFrame?.isMainFrame == true && (scheme == "http" || scheme == "https")
+      && !isLocal(url)
+    if web && !offOrigin { return decisionHandler(.allow) }
+    if isUserInitiated(action) { NSWorkspace.shared.open(url) }
     decisionHandler(.cancel)
   }
 
