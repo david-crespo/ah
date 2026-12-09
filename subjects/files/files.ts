@@ -142,8 +142,9 @@ export interface Live {
 export interface FileType<L extends Live> {
   /** In its URLs and where its logs go */
   kind: FileKind
-  /** The skill the thread's header says to load */
-  skill: string
+  /** The skill for the agent to load before a file's requests, in the
+   * thread's header */
+  skill(path: string): Promise<string>
   /** The requests its pages send */
   kinds: RequestKinds
   /** Set up what the type keeps live for a file a page is showing */
@@ -285,7 +286,7 @@ export class Files<L extends Live> {
       }
       thread = Thread.open(bound, {
         kind: this.type.kind,
-        skill: this.type.skill,
+        skill: () => this.type.skill(path),
         kinds: this.type.kinds,
         port: this.#port,
         broadcast: (message) => this.#pages.get(path)?.broadcast(message),

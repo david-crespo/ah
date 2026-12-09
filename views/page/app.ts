@@ -53,4 +53,7 @@ export interface PageApp {
   ): Promise<Response | null>
   /** Null for a page that isn't the app's */
   watch?(path: string): Promise<AppWatch | null>
+  /** The skill that explains the app's pages, for requests from a page
+   * whose watch isn't null */
+  skill?: string
 }

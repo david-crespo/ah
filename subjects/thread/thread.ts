@@ -36,7 +36,7 @@ function logPath(kind: string, path: string): string {
  * and the command that answers them, so the agent doesn't have to work out
  * the subject's path or the server's port. The skill explains the rest. */
 export function header(
-  { kind, skill }: Pick<ThreadOptions, "kind" | "skill">,
+  { kind, skill }: { kind: string; skill: string },
   path: string,
   port: number,
 ): string {
@@ -72,8 +72,10 @@ export interface Bound {
 export interface ThreadOptions {
   /** The subject's type, which names its log */
   kind: string
-  /** The skill the header says to load */
-  skill: string
+  /** The skill for the agent to load, in the header. Looked up for each
+   * post, since a page can become a tracker or a stack after its thread
+   * loads. */
+  skill: () => Promise<string>
   /** The requests the type takes */
   kinds: RequestKinds
   /** The server's, for telling the agent which one to answer */
@@ -215,8 +217,9 @@ export class Thread {
   async #deliver(requests: Request[], batch = false): Promise<boolean> {
     const address = this.#bound.address()
     if (!address || !addressAlive(address)) return false
+    const { kind, skill, port } = this.#options
     const lines = [
-      header(this.#options, this.#log.subject, this.#options.port),
+      header({ kind, skill: await skill() }, this.#log.subject, port),
       ...this.#unsent,
       ...(batch
         ? [

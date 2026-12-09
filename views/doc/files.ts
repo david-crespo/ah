@@ -32,7 +32,7 @@ export class LiveMarkdown implements Live {
 
 export const docFiles: FileType<LiveMarkdown> = {
   kind: "doc",
-  skill: "ah-doc",
+  skill: async () => "ah-doc",
   kinds: threadKinds,
   attach: async (path, pages) =>
     new LiveMarkdown(

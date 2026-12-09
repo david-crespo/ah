@@ -20,7 +20,7 @@ let attached: string[]
 let closed: string[]
 const type = {
   kind: "doc" as const,
-  skill: "ah-doc",
+  skill: async () => "ah-doc",
   kinds,
   attach: async (path: string): Promise<Live> => {
     attached.push(path)

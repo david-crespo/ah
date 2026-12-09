@@ -4,6 +4,7 @@
 
 import { type FSWatcher, watch } from "node:fs"
 import { dirname } from "node:path"
+import type { Trackers } from "../../core/trackers.ts"
 import type { FileType, Live, Pages } from "../../subjects/files/files.ts"
 import type { AppWatch, PageApp } from "./app.ts"
 import { pageKinds } from "./requests.ts"
@@ -63,9 +64,20 @@ export class LiveReload implements Live {
   }
 }
 
-export const pageFiles = (apps: PageApp[]): FileType<LiveReload> => ({
+/** `trackers` tells a tracker apart, whose Go, status, and item comment
+ * requests only the ah-tracker skill explains */
+export const pageFiles = (
+  apps: PageApp[],
+  trackers: Pick<Trackers, "statusOf"> | null = null,
+): FileType<LiveReload> => ({
   kind: "page",
-  skill: "ah-page",
+  skill: async (path) => {
+    if (trackers?.statusOf(path)) return "ah-tracker"
+    for (const app of apps) {
+      if (app.skill && (await app.watch?.(path).catch(() => null))) return app.skill
+    }
+    return "ah-page"
+  },
   // Any page can be a task list: it says so by loading task_list.js
   kinds: pageKinds,
   attach: async (path, pages) => new LiveReload(path, pages, apps),

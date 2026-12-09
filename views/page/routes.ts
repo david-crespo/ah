@@ -107,7 +107,7 @@ export class PageBackend {
     this.#apps = apps
     this.#upgrades = upgrades
     this.pagesPort = pagesPort
-    this.files = new Files(port, pageFiles(apps), directory)
+    this.files = new Files(port, pageFiles(apps, trackers), directory)
   }
 
   /** `path` for the dashboard to show in a frame, leaving any binding

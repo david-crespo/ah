@@ -40,6 +40,7 @@ export function stackApp(
   ai: AiRun = aiRun,
 ): PageApp {
   return {
+    skill: "ah-stack",
     async routes(sub, req, path, agent) {
       if (sub === "_ah/stack") return await readStack(path).then(json, failed)
       if (sub === "_ah/stack-github") return await readGithub(path, gh).then(json, failed)

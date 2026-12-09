@@ -25,6 +25,7 @@ const notListed = () => new Response("home.json doesn't list that file", { statu
 /** `agents` lists the live agents, and `open` opens a file home.json lists */
 export function homeApp(agents: () => AgentView[], open: OpenFile): PageApp {
   return {
+    skill: "ah-home",
     async routes(sub, req, path, agent) {
       if (sub === "_ah/home") {
         const home = await readHome(path, agents(), agent)

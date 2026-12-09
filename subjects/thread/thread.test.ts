@@ -45,7 +45,7 @@ async function inbox(name = "inbox.sock") {
 const markdownThread = (file: Parameters<typeof Thread.open>[0], doc: LiveDoc) =>
   Thread.open(file, {
     kind: "doc",
-    skill: "ah-doc",
+    skill: async () => "ah-doc",
     kinds: threadKinds,
     port: 7420,
     broadcast: () => {},
@@ -174,7 +174,7 @@ test("requests no agent took go to the next one, unless handled by then", async 
       { subject: fileSubject(path), address: () => address },
       {
         kind: "doc",
-        skill: "ah-doc",
+        skill: async () => "ah-doc",
         kinds: threadKinds,
         port: 7420,
         broadcast: (m) => sent.push(JSON.parse(m)),
@@ -241,7 +241,7 @@ test("a held request keeps the edit notice it came with", async () => {
       { subject: fileSubject(path), address: () => address },
       {
         kind: "doc",
-        skill: "ah-doc",
+        skill: async () => "ah-doc",
         kinds: threadKinds,
         port: 7420,
         broadcast: () => {},
