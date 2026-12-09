@@ -22,8 +22,10 @@ test("the file is under XDG_CONFIG_HOME", () => {
   expect(configPath()).toBe(join(dir, "ah", "config.json"))
 })
 
-test("with no file, the desk is on only on a Mac, and tab titles are on", () => {
-  expect(readConfig(file)).toEqual({ desk: process.platform === "darwin", titles: true })
+const defaults = { desk: process.platform === "darwin", titles: true, owner: null }
+
+test("with no file, the desk is on only on a Mac, tab titles are on, and there's no owner", () => {
+  expect(readConfig(file)).toEqual(defaults)
 })
 
 test("the file sets the desk", () => {
@@ -37,7 +39,12 @@ test("the file sets the desk", () => {
 
 test("the file turns off tab titles", () => {
   write(JSON.stringify({ titles: false }))
-  expect(readConfig(file)).toEqual({ desk: process.platform === "darwin", titles: false })
+  expect(readConfig(file)).toEqual({ ...defaults, titles: false })
+})
+
+test("the file sets the owner", () => {
+  write(JSON.stringify({ owner: "alice@example.com" }))
+  expect(readConfig(file)).toEqual({ ...defaults, owner: "alice@example.com" })
 })
 
 test.each([
@@ -46,6 +53,8 @@ test.each([
   ["null", "null", "should be a JSON object"],
   ["a wrong type", '{"desk": "no"}', "desk should be a boolean"],
   ["a wrong type for titles", '{"titles": 0}', "titles should be a boolean"],
+  ["a wrong type for owner", '{"owner": null}', "owner should be a string"],
+  ["an empty owner", '{"owner": ""}', "owner can't be empty"],
   ["an unknown key", '{"desks": false}', 'unknown key "desks"'],
 ])("a file that's %s is an error that says where and why", (_, text, problem) => {
   write(text)

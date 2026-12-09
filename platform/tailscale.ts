@@ -1,46 +1,76 @@
-// Tailscale discovery: this machine's tailnet DNS name and the logged-in
-// user's login from `tailscale status --json`, kept current for the
-// server's gates, and a check for whether `tailscale serve` already forwards
-// local ports on the same HTTPS ports.
+// Tailscale discovery: this machine's tailnet DNS name from `tailscale
+// status --json`, with the login the server's gates admit: the config's
+// owner, or else the logged-in user's, kept current for the gates. And a
+// check for whether `tailscale serve` already forwards local ports on the
+// same HTTPS ports.
 
-import { isRecord } from "./guards.ts"
+import { isRecord, str } from "./guards.ts"
 import { type GateRequest, requestGate, type Tailscale } from "./origin.ts"
 import { run } from "./proc.ts"
 
-/** Parse `tailscale status --json` into this node's tailnet hostname and the
- * local user's login, or null if Tailscale isn't logged in or has no DNS name */
-export function parseTailscaleStatus(json: string): Tailscale | null {
+/** Parse `tailscale status --json` into this node's tailnet hostname and
+ * the login to admit: `owner`, or without one, the local user's. Null if
+ * Tailscale has no DNS name, or there's no login either way, as on a tagged
+ * node with no owner. */
+export function parseTailscaleStatus(
+  json: string,
+  owner: string | null = null,
+): Tailscale | null {
   let status: unknown
   try {
     status = JSON.parse(json)
   } catch {
     return null
   }
-  if (!isRecord(status) || !isRecord(status.Self) || !isRecord(status.User)) return null
+  if (!isRecord(status) || !isRecord(status.Self)) return null
   const dns = status.Self.DNSName
-  const userId = status.Self.UserID
-  if (
-    typeof dns !== "string" ||
-    !dns ||
-    (typeof userId !== "number" && typeof userId !== "string")
-  )
-    return null
-  const user = status.User[String(userId)]
-  const login = isRecord(user) ? user.LoginName : null
-  if (typeof login !== "string" || !login) return null
-  return { host: dns.replace(/\.$/, ""), login }
+  if (typeof dns !== "string" || !dns) return null
+  const user = isRecord(status.User) ? status.User[String(status.Self.UserID)] : null
+  const login =
+    owner ?? (isTagged(status) ? null : str(isRecord(user) ? user.LoginName : null))
+  return login ? { host: dns.replace(/\.$/, ""), login } : null
 }
 
-/** This machine's tailnet DNS name and user login, or null when Tailscale
- * isn't available or logged in. Throws when the command times out, which
- * says nothing about either. */
-export async function tailscaleIdentity(): Promise<Tailscale | null> {
+/** Whether `status`, from `tailscale status --json`, is a tagged node's. A
+ * tagged node's UserID is a placeholder user whose login is the node's own
+ * tailnet name, which no person logs in as. */
+const isTagged = (status: unknown) =>
+  isRecord(status) &&
+  isRecord(status.Self) &&
+  Array.isArray(status.Self.Tags) &&
+  status.Self.Tags.length > 0
+
+/** `tailscale status --json`, or null when Tailscale isn't available.
+ * Throws when the command times out, which says nothing either way. */
+async function tailscaleStatus(): Promise<string | null> {
   const out = await run("tailscale", ["status", "--json"], { timeout: 5000 }).catch(
     () => null,
   )
   // Killed at the timeout
   if (out && out.code === null) throw new Error("tailscale status timed out")
-  return out?.success ? parseTailscaleStatus(out.stdout) : null
+  return out?.success ? out.stdout : null
+}
+
+/** This machine's tailnet DNS name and the login to admit, as
+ * `parseTailscaleStatus` has them, or null when Tailscale isn't available.
+ * Throws when the command times out. */
+export async function tailscaleIdentity(
+  owner: string | null = null,
+): Promise<Tailscale | null> {
+  const json = await tailscaleStatus()
+  return json === null ? null : parseTailscaleStatus(json, owner)
+}
+
+/** Whether this machine is a tagged node, which has no login of its own to
+ * admit, so the gates admit no one from the tailnet unless the config has
+ * an `owner`. False when Tailscale can't say. */
+export async function isTaggedNode(): Promise<boolean> {
+  const json = await tailscaleStatus().catch(() => null)
+  try {
+    return json !== null && isTagged(JSON.parse(json))
+  } catch {
+    return false
+  }
 }
 
 /** Shared, rate-limited discovery for remote requests and links. */

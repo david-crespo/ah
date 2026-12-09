@@ -7,20 +7,50 @@ import { expect, onTestFinished, test } from "vitest"
 import { WebSocket } from "ws"
 import { host, login, startRemoteServer } from "./test/remote-server.ts"
 
+/** The dashboard's status for a tailnet request from `user`, or with no
+ * login header if there's none. node:http, since fetch won't send a Host
+ * other than the URL's. */
+async function tailnetGet(server: { origin: string; pages: number }, user?: string) {
+  const req = request(server.origin + "/view/dashboard/", {
+    headers: {
+      host: `${host}:${server.pages - 1}`,
+      ...(user !== undefined && { "tailscale-user-login": user }),
+    },
+  }).end()
+  const [res] = (await once(req, "response")) as [IncomingMessage]
+  res.resume()
+  return res.statusCode
+}
+
 test("the API port takes a tailnet request with our login, and no other", async () => {
   const server = await startRemoteServer()
   onTestFinished(server.stop)
-  // node:http, since fetch won't send a Host other than the URL's
-  const get = async (user: string) => {
-    const req = request(server.origin + "/view/dashboard/", {
-      headers: { host: `${host}:${server.pages - 1}`, "tailscale-user-login": user },
-    }).end()
-    const [res] = (await once(req, "response")) as [IncomingMessage]
-    res.resume()
-    return res.statusCode
-  }
-  expect(await get(login)).toBe(200)
-  expect(await get("other")).toBe(403)
+  expect(await tailnetGet(server, login)).toBe(200)
+  expect(await tailnetGet(server, "other")).toBe(403)
+})
+
+test("a tagged node takes the config's owner, and with no owner, no one", async () => {
+  // A tagged node's status has no user for its UserID
+  const status = { Self: { DNSName: host + ".", UserID: 7, Tags: ["tag:dev"] }, User: {} }
+  const owned = await startRemoteServer({ status, config: { owner: login } })
+  onTestFinished(owned.stop)
+  expect(await tailnetGet(owned, login)).toBe(200)
+  expect(await tailnetGet(owned, "other")).toBe(403)
+  const unowned = await startRemoteServer({ status, config: { desk: false } })
+  onTestFinished(unowned.stop)
+  for (const user of [login, "", undefined])
+    expect(await tailnetGet(unowned, user)).toBe(403)
+  // Each says why, as retrying won't help
+  for (let i = 0; i < 50 && !unowned.log().includes("tagged"); i++) await delay(20)
+  expect(unowned.log()).toContain(
+    `ah: this is a tagged Tailscale node and ${unowned.configFile} has no owner`,
+  )
+  writeFileSync(join(unowned.root, "doc.md"), "# Doc")
+  const doc = await unowned.cli(["tool", "doc", "doc.md"])
+  expect(doc.code).toBe(1)
+  expect(doc.stderr).toContain(
+    `this is a tagged Tailscale node, which has no login of its own, and ${unowned.configFile} has no owner`,
+  )
 })
 
 test("a remote page socket receives its thread and rejects the wrong origin or login", async () => {

@@ -10,8 +10,8 @@ import { pickAgentNear } from "./agents.ts"
 import { showUrl, windowName } from "../platform/window.ts"
 import { currentAgent, currentAddress } from "../platform/session.ts"
 import { type Status, status } from "../platform/server.ts"
-import { readConfig } from "../platform/config.ts"
-import { tailscaleServeHints } from "../platform/tailscale.ts"
+import { configPath, readConfig } from "../platform/config.ts"
+import { isTaggedNode, tailscaleServeHints } from "../platform/tailscale.ts"
 import { openable, rootFinder } from "../core/workspace.ts"
 import { FILE_KINDS, type FileKind, fileKind } from "../model.ts"
 import type { FileInfo, Location } from "../subjects/files/files.ts"
@@ -115,10 +115,14 @@ function whereCommentsGo({ address, addressAlive, via }: FileInfo): string {
  * `port + 1`): pages on each port link to the other */
 export async function printRemoteUrl(url: URL, port: number) {
   const host = (await callServer<Status>(serverUrl(port, "status?remote"))).tailscale?.host
-  if (!host)
+  if (!host) {
+    const { owner } = readConfig()
     die(
-      "ah: the ah server has no Tailscale identity (Tailscale isn't connected, or tailscale isn't on the server's PATH); if Tailscale just connected, retry in 30 seconds",
+      !owner && (await isTaggedNode())
+        ? `ah: the ah server takes no requests from the tailnet: this is a tagged Tailscale node, which has no login of its own, and ${configPath()} has no owner`
+        : "ah: the ah server has no Tailscale identity (Tailscale isn't connected, or tailscale isn't on the server's PATH); if Tailscale just connected, retry in 30 seconds",
     )
+  }
   // The pages port is the one above the API port
   const hints = await tailscaleServeHints([port, port + 1], host)
   if (hints.length)

@@ -67,7 +67,7 @@ import {
   gateRequest,
   redirect,
 } from "./platform/origin.ts"
-import { TailscaleIdentity } from "./platform/tailscale.ts"
+import { isTaggedNode, TailscaleIdentity, tailscaleIdentity } from "./platform/tailscale.ts"
 import { themeCss } from "./views/theme.ts"
 import { type FileKind, fileKind, type RexState } from "./model.ts"
 import { showPage, windows } from "./cli/files.ts"
@@ -141,7 +141,7 @@ async function serve(port: number) {
   // again and saving its registry over the winner's. Requests wait for the
   // setup below. Reading the Tailscale identity the gates take touches none
   // of ah's state, so the first read runs while the ports bind.
-  const tailscale = new TailscaleIdentity()
+  const tailscale = new TailscaleIdentity(() => tailscaleIdentity(config.owner))
   const identity = tailscale.refresh()
   const { promise: ready, resolve: setUp } = Promise.withResolvers<void>()
   const sockets = new WebSocketServer({ noServer: true })
@@ -426,6 +426,10 @@ async function serve(port: number) {
   if (found)
     console.error(
       `ah: accepting Tailscale Serve requests on https://${found.host}:${port} and :${pagesPort} for ${found.login}`,
+    )
+  else if (!config.owner && (await isTaggedNode()))
+    console.error(
+      `ah: this is a tagged Tailscale node and ${configPath()} has no owner, so no requests from the tailnet get in`,
     )
 }
 

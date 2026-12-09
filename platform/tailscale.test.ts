@@ -22,6 +22,44 @@ test("parseTailscaleStatus reads Self.DNSName and the matching user's LoginName"
   ).toBeNull()
 })
 
+// A tagged node has no user: its UserID is a placeholder whose login is the
+// node's own tailnet name, as `tailscale status --json` has it on a tagged VM
+const tagged = JSON.stringify({
+  Self: { DNSName: "vm.tail1234.ts.net.", UserID: 7, Tags: ["tag:dev"] },
+  User: { 7: { LoginName: "vm.tail1234.ts.net" } },
+})
+
+test("a tagged node's status gives the host, and the owner as the login", () => {
+  expect(parseTailscaleStatus(tagged, "alice@example.com")).toEqual({
+    host: "vm.tail1234.ts.net",
+    login: "alice@example.com",
+  })
+  // With no owner and no login, no identity
+  expect(parseTailscaleStatus(tagged)).toBeNull()
+  for (const status of [
+    { Self: { DNSName: "vm.tail1234.ts.net." } },
+    {
+      Self: { DNSName: "vm.tail1234.ts.net.", UserID: 7, Tags: ["tag:dev"] },
+      User: {},
+    },
+    { Self: { DNSName: "vm.tail1234.ts.net.", UserID: 7 }, User: { 7: { LoginName: "" } } },
+  ]) {
+    expect(parseTailscaleStatus(JSON.stringify(status))).toBeNull()
+    expect(parseTailscaleStatus(JSON.stringify(status), "alice@example.com")).toEqual({
+      host: "vm.tail1234.ts.net",
+      login: "alice@example.com",
+    })
+  }
+})
+
+test("the owner wins over the login the status reports", () => {
+  const json = JSON.stringify({
+    Self: { DNSName: "mac.tail1234.ts.net.", UserID: 42 },
+    User: { "42": { LoginName: "bob@example.com" } },
+  })
+  expect(parseTailscaleStatus(json, "alice@example.com")?.login).toBe("alice@example.com")
+})
+
 test("isPortServed checks that https://<host>:<port> proxies to localhost:<port>", () => {
   const config = {
     Web: {

@@ -1,7 +1,8 @@
 // ah's config file, $XDG_CONFIG_HOME/ah/config.json. With no file, ah uses
-// the defaults, which are the Mac's own install. The server reads it once as
-// it starts, and the CLI for each command. A file ah can't read in full is an
-// error, not the defaults, since a typo would otherwise go unseen.
+// defaults that suit a Mac with someone at it. The server reads it once as it
+// starts. The CLI reads it for each command. A file that's invalid or can't
+// be read is an error with no fallback to the defaults: a typo would
+// otherwise go unseen, and `owner` decides whose requests get in.
 
 import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
@@ -13,15 +14,19 @@ export interface Config {
    * browser tabs here and asks what has focus; without one, pages are read
    * from other devices, so ah gives their URLs instead. */
   desk: boolean
-  /** Whether the server sets Rex tab titles. Apart from `desk`, since a
+  /** Whether the server sets Rex tab titles. Separate from `desk`, since a
    * machine with no desk may still run the Rex server whose tabs these are. */
   titles: boolean
+  /** The Tailscale login the server admits from the tailnet, or null for the
+   * user's login in `tailscale status`. A tagged node has no such login. */
+  owner: string | null
 }
 
-const TYPES = { desk: "boolean", titles: "boolean" } as const satisfies Record<
-  keyof Config,
-  string
->
+const TYPES = {
+  desk: "boolean",
+  titles: "boolean",
+  owner: "string",
+} as const satisfies Record<keyof Config, string>
 
 export const configPath = () =>
   join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "ah", "config.json")
@@ -30,7 +35,7 @@ export const configPath = () =>
  * the path, on a file that isn't a JSON object of known keys with the right
  * types. */
 export function readConfig(path = configPath()): Config {
-  const config: Config = { desk: process.platform === "darwin", titles: true }
+  const config: Config = { desk: process.platform === "darwin", titles: true, owner: null }
   let text: string
   try {
     text = readFileSync(path, "utf8")
@@ -52,6 +57,7 @@ export function readConfig(path = configPath()): Config {
       )
     const type = TYPES[key as keyof Config]
     if (typeof value !== type) throw new Error(`${path}: ${key} should be a ${type}`)
+    if (value === "") throw new Error(`${path}: ${key} can't be empty`)
   }
   return { ...config, ...file }
 }

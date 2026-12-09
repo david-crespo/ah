@@ -67,6 +67,15 @@ const tsHeaders = (port: number, more: Record<string, string> = {}, path = "/") 
     }),
   )
 
+test("an empty login on both sides admits nothing", () => {
+  const empty = requestGate(7420, { tailscale: { host: ts.host, login: "" } })
+  const logins: Record<string, string>[] = [{ "tailscale-user-login": "" }, {}]
+  for (const login of logins)
+    expect(
+      empty(gateRequest("/", new Headers({ host: `${ts.host}:7420`, ...login }))),
+    ).toEqual(false)
+})
+
 test("the Tailscale host requires our own login and refuses Funnel", () => {
   expect(
     tsApi(

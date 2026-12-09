@@ -26,7 +26,7 @@
 // from any other localhost app, so the gate lets in every same-site frame
 // load and the pages' frame-ancestors keeps them out of anyone else's frames.
 
-/** This machine's tailnet DNS name and the local user's Tailscale login */
+/** This machine's tailnet DNS name and the Tailscale login the gates admit */
 export interface Tailscale {
   host: string
   login: string
@@ -75,8 +75,13 @@ export function requestGate(
   const tsOrigin = tsHost ? `https://${tsHost}` : null
   const tsLogin = tailscale?.login.toLowerCase() ?? null
   return ({ path, host, origin, site, mode, dest, tsLogin: login, tsFunnel, proxied }) => {
+    // An empty login matches nothing, even an empty header
     const remote =
-      tsHost !== null && host === tsHost && !tsFunnel && login?.toLowerCase() === tsLogin
+      tsHost !== null &&
+      !!tsLogin &&
+      host === tsHost &&
+      !tsFunnel &&
+      login?.toLowerCase() === tsLogin
     return (
       (remote || (!proxied && (!host || hosts.has(host)))) &&
       (!origin || (remote ? origin === tsOrigin : origins.has(origin))) &&

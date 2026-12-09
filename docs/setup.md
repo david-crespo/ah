@@ -79,7 +79,7 @@ tailscale serve --bg --https=7421 7421
 
 HTTPS certificates must be enabled for your tailnet on the DNS page of the Tailscale admin console. The `ah` server reads the machine's tailnet name and login from `tailscale status --json`. The `tailscale` CLI must be on the server's `PATH`, as the Mac app doesn't install it by default. The server reads these values at startup and re-reads them (at most every 30 seconds) on requests to a tailnet hostname and when a command prints a Tailscale URL, as it does with `--remote` or with `desk` off. It picks up a late Tailscale connection, or a new tailnet name or login, without a restart.
 
-The server still listens on `127.0.0.1` only. Serve's HTTP proxy deletes client-supplied identity headers and sets `Tailscale-User-Login` for tailnet users, whereas public Funnel requests receive `Tailscale-Funnel-Request` and no login. The server accepts a request on the tailnet name only when `Tailscale-User-Login` equals the machine's own login and `Tailscale-Funnel-Request` is absent, keeping out other users on a shared tailnet and public Funnel traffic.
+The server still listens on `127.0.0.1` only. Serve's HTTP proxy deletes client-supplied identity headers and sets `Tailscale-User-Login` for tailnet users, whereas public Funnel requests receive `Tailscale-Funnel-Request` and no login. The server accepts a request on the tailnet name only when `Tailscale-User-Login` equals the machine's own login, or `owner` from the [config file](#config-file), and `Tailscale-Funnel-Request` is absent, keeping out other users on a shared tailnet and public Funnel traffic.
 
 Map the ports with `--https` only. `--tcp` and `--tls-terminated-tcp` are raw pipes that strip nothing, so any device on the tailnet could send a forged `Tailscale-User-Login` header.
 
@@ -93,8 +93,9 @@ Pass `--remote` to `ah tool doc`, `ah tool page`, `ah tool stack`, `ah tool home
 { "desk": false }
 ```
 
-- `desk` (default: `true` on macOS, `false` elsewhere): whether someone sits at this machine. With it off, nothing opens a window or a browser tab, and nothing asks which app has focus. `ah tool doc`, `page`, `diff`, `stack`, `home`, and `tracker add --in` print the page's Tailscale URL, as `--remote` does. Buttons on pages that would open a window send the tab to the page instead, here as on a phone. `ah tool dashboard` and `ah tool tracker add` open no dashboard and say so. The server still serves the dashboard for other devices. `--in split` and `--in float` still show a doc with glow in a Rex pane.
-- `titles` (default: `true`): whether the server sets Rex tab titles ([Tab titles](#tab-titles)). It's apart from `desk` because a machine with no desk can still run the Rex server whose tabs these are.
+- `desk` (default: `true` on macOS, `false` elsewhere): whether someone sits at this machine. With it off, nothing opens a window or a browser tab, and nothing asks which app has focus. `ah tool doc`, `page`, `diff`, `stack`, `home`, and `tracker add --in` print the page's Tailscale URL, as `--remote` does. A page's buttons that would open a window send the page's own tab to the new page instead, as they do on a phone. `ah tool dashboard` and `ah tool tracker add` print a line saying they opened no dashboard. The server still serves the dashboard for other devices. `--in split` and `--in float` still show a doc with glow in a Rex pane.
+- `titles` (default: `true`): whether the server sets Rex tab titles ([Tab titles](#tab-titles)). It's separate from `desk` because a machine with no desk, such as a VM, can still run the Rex server whose tabs these are.
+- `owner` (default: the login in `tailscale status --json`): the Tailscale login whose requests the server takes from the tailnet. A [tagged](https://tailscale.com/kb/1068/tags) machine, such as a VM, has no login of its own. There the server takes no requests from the tailnet until `owner` is set.
 
 ### A second server
 
@@ -108,6 +109,6 @@ ah server start --port 7520
 ah tool doc notes.md --port 7520
 ```
 
-Turn `titles` off before it starts: both servers follow the same Rex, and each would keep setting tab titles back to its own. Agent hooks run `ah` with the default port, so their events go to the main server and not the second one.
+Turn `titles` off before it starts. Both servers follow the same Rex, and each would keep overwriting the tab titles with its own. Agent hooks run `ah` with the default port, so their events go to the main server and not the second one.
 
 Read its pages at their Tailscale URLs, which `ah tool doc` and the other tools print. That needs `tailscale serve --bg --https=7520 7520` and `tailscale serve --bg --https=7521 7521`, as in [From another device](#from-another-device). The CLI prints those two commands when they're missing.

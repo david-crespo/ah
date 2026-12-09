@@ -23,17 +23,18 @@ import { assetPath } from "../platform/assets.ts"
 export const host = "mac.tail1234.ts.net"
 export const login = "alice@example.com"
 
-/** `config` is written to the server's config.json before it starts, and
- * `rex` is the body of the shell script the server runs as `rex` */
+/** `config` is written to the server's config.json before it starts,
+ * `status` is what `tailscale status --json` prints, and `rex` is the body
+ * of the shell script the server runs as `rex` */
 export async function startRemoteServer({
   config,
-  rex = "exit 1",
-}: { config?: object; rex?: string } = {}) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "ah-remote-")))
-  const identity = {
+  status: identity = {
     Self: { DNSName: host + ".", UserID: 42 },
     User: { 42: { LoginName: login } },
-  }
+  },
+  rex = "exit 1",
+}: { config?: object; status?: object; rex?: string } = {}) {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "ah-remote-")))
   const script = (name: string, body: string) =>
     writeFileSync(join(root, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
   script("tailscale", `echo '${JSON.stringify(identity)}'`)
@@ -112,6 +113,6 @@ export async function startRemoteServer({
       )
     /** The fakes' runs so far, a line each */
     const launched = () => (existsSync(launches) ? readFileSync(launches, "utf8") : "")
-    return { origin, pages, root, configFile, bind, cli, launched, stop }
+    return { origin, pages, root, configFile, bind, cli, launched, log: () => log, stop }
   }
 }
