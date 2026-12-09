@@ -20,7 +20,8 @@ import {
   absolute,
   newPathOrDie,
   openablePathOrDie,
-  printRemoteUrl,
+  printTailnetUrl,
+  showElsewhere,
   showFile,
   showInServer,
 } from "./files.ts"
@@ -28,6 +29,7 @@ import { dashboard } from "./dashboard.ts"
 import { tracker } from "./tracker.ts"
 import { readConfig } from "../platform/config.ts"
 import { showUrl } from "../platform/window.ts"
+import { badge, viewWindow } from "../views/windows.ts"
 import { focusHere } from "../platform/focus.ts"
 import { openFloat } from "../platform/rex.ts"
 import { currentAddress, currentAgent } from "../platform/session.ts"
@@ -272,7 +274,7 @@ const page = new Command("page")
       if (readConfig().desk)
         await showUrl(place, file, {
           name: dockName,
-          badge: dockName.charAt(0).toUpperCase(),
+          badge: badge(dockName),
           color: "#475569",
         })
       return console.log(file)
@@ -354,8 +356,14 @@ const diff = new Command("diff")
       },
     )
     const url = new URL(path, serverUrl(port, ""))
-    if (remote || !readConfig().desk) return await printRemoteUrl(url, port)
-    await showUrl(place, url.href, { name: "skepsis", badge: "S", color: "#475569" }, true)
+    const { desk } = readConfig()
+    const view = { kind: "skepsis", name: "skepsis" } as const
+    if (remote || !desk) {
+      const tailnet = await printTailnetUrl(url, port)
+      if (!remote) await showElsewhere(tailnet, port, view)
+      return
+    }
+    await showUrl(place, url.href, viewWindow(view.kind, view.name), true)
     console.log(url.href)
   })
 

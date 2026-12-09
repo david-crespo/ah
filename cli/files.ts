@@ -8,6 +8,8 @@ import { Command } from "@commander-js/extra-typings"
 import { callServer, die, ensureStarted, portOption, serverUrl } from "./shared.ts"
 import { pickAgentNear } from "./agents.ts"
 import { showUrl, windowName } from "../platform/window.ts"
+import { type ViewKind, viewWindow } from "../views/windows.ts"
+import type { Shown } from "../views/follow.ts"
 import { currentAgent, currentAddress } from "../platform/session.ts"
 import { type Status, status } from "../platform/server.ts"
 import { configPath, readConfig } from "../platform/config.ts"
@@ -110,10 +112,11 @@ function whereCommentsGo({ address, addressAlive, via }: FileInfo): string {
   }
 }
 
-/** Print the server's Tailscale Serve HTTPS URL for `url`, and print
+/** Print `url`, from the server at `port`, at the server's Tailscale Serve
+ * HTTPS name, for reading on another device, and return it. First print
  * `tailscale serve` commands on stderr for any unmapped port (`port` or
- * `port + 1`): pages on each port link to the other */
-export async function printRemoteUrl(url: URL, port: number) {
+ * `port + 1`): pages on each port link to the other. */
+export async function printTailnetUrl(url: URL, port: number): Promise<URL> {
   const host = (await callServer<Status>(serverUrl(port, "status?remote"))).tailscale?.host
   if (!host) {
     const { owner } = readConfig()
@@ -133,11 +136,30 @@ export async function printRemoteUrl(url: URL, port: number) {
   remote.protocol = "https:"
   remote.hostname = host
   console.log(remote.href)
+  return remote
+}
+
+/** On a machine with no desk, show `remote`, a page of `view` at its
+ * Tailscale URL, from the server at `port`: tell the server, so desks that
+ * follow this machine open a window for it (views/follow.ts). */
+export async function showElsewhere(
+  remote: URL,
+  port: number,
+  view: { kind: ViewKind; name: string },
+) {
+  const shown: Shown = { path: remote.pathname + remote.search, ...view }
+  const res = await fetch(serverUrl(port, "shown"), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(shown),
+  })
+  if (!res.ok) die(`ah: ${(await res.text()).trim()}`)
 }
 
 /** Show `path`'s page at `url`, from the server at `port`, as `showPage`
  * does, and print its URL. With `remote`, or on a machine with no desk,
- * print its Tailscale URL instead and show nothing here. */
+ * print its Tailscale URL instead and show nothing here. With no desk and
+ * no `remote`, show it elsewhere (`showElsewhere`). */
 export async function showFile(
   place: "window" | "tab",
   url: URL,
@@ -146,10 +168,14 @@ export async function showFile(
   port: number,
   remote = false,
 ) {
-  if (remote || !readConfig().desk) {
+  const { desk } = readConfig()
+  if (remote || !desk) {
     // It's read in a browser tab on another device
     url.searchParams.set("in", "tab")
-    return await printRemoteUrl(url, port)
+    const tailnet = await printTailnetUrl(url, port)
+    if (!remote)
+      await showElsewhere(tailnet, port, { kind: fileKind(path), name: windowName(path) })
+    return
   }
   await showPage(place, url, path, shown)
   console.log(url.href)
@@ -166,12 +192,10 @@ export async function showPage(
 ) {
   // Its socket says so, for `ah window ls`
   url.searchParams.set("in", place)
-  const name = windowName(path)
-  const html = fileKind(path) === "page"
   await showUrl(
     place,
     url.href,
-    { name, badge: name.charAt(0).toUpperCase(), color: html ? "#d97706" : "#0d9488" },
+    viewWindow(fileKind(path), windowName(path)),
     shown.includes("window"),
   )
 }

@@ -11,9 +11,10 @@
 // - views/<name>/: a view's page and routes (/view/<name>/): the dashboard,
 //   and the doc and page subject types that serve a file's views, the
 //   stack and home, apps on pages (views/page/app.ts), and skepsis,
-//   a diff review. What more than one view uses is at the top of views/ (the terminal theme,
-//   GitHub's markdown styles) and in views/thread/ (the conversation panel
-//   and selection popover).
+//   a diff review. What more than one view uses is at the top of views/
+//   (the terminal theme, GitHub's markdown styles, the views' windows, and
+//   the windows a desk opens for the pages hosts show) and in views/thread/
+//   (the conversation panel and selection popover).
 // - core/: the agents, their registry, the tab titles they give Rex tabs,
 //   and the tracker role (routes under /core/).
 // - subjects/: the files open in views, the agent each is bound to
@@ -72,6 +73,8 @@ import { themeCss } from "./views/theme.ts"
 import { type FileKind, fileKind, type RexState } from "./model.ts"
 import { showPage, windows } from "./cli/files.ts"
 import { showUrl } from "./platform/window.ts"
+import { viewWindow } from "./views/windows.ts"
+import { parseShown, ShownStreams } from "./views/follow.ts"
 import {
   onRexHealth,
   type RexHealth,
@@ -284,7 +287,7 @@ async function serve(port: number) {
   )
   const openDiff: OpenDiff = async (spec, req) =>
     await present(req, "api", await skepsisView.open(spec), (url) =>
-      showUrl("window", url, { name: "skepsis", badge: "S", color: "#475569" }, true),
+      showUrl("window", url, viewWindow("skepsis", "skepsis"), true),
     )
   const pageBackend = new PageBackend(
     port,
@@ -367,6 +370,10 @@ async function serve(port: number) {
   }
   const pageRoute = (pathname: string) => pathname.match(/^\/view\/page\/(.*)$/)?.[1]
 
+  // The pages this machine's CLI shows, for desks that follow it. A desk's
+  // CLI shows its pages itself.
+  const shown = config.desk ? null : new ShownStreams()
+
   const cssResponse = (text: string) =>
     new Response(text, { headers: { "content-type": "text/css; charset=utf-8" } })
 
@@ -382,6 +389,17 @@ async function serve(port: number) {
     if (pathname.startsWith("/core/"))
       return core.handle(req, pathname.slice("/core/".length))
     if (pathname === "/tabtitles") return Response.json(tabTitles?.tabs ?? [])
+    if (shown && pathname === "/shown" && req.method === "GET") return shown.subscribe()
+    if (shown && pathname === "/shown" && req.method === "POST") {
+      // The CLI's, so only from this machine: Serve adds its headers to a
+      // request from the tailnet
+      if (gateRequest(req.url, req.headers).proxied)
+        return new Response("only from this machine\n", { status: 403 })
+      const page = parseShown(await req.json().catch(() => null))
+      if (!page) return new Response("invalid shown page\n", { status: 400 })
+      shown.send(page)
+      return new Response(null, { status: 204 })
+    }
     if (pathname === "/status") {
       const identity = searchParams.has("remote")
         ? await tailscale.refresh()

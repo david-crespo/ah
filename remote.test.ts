@@ -1,6 +1,7 @@
+import { execFileSync } from "node:child_process"
 import { once } from "node:events"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { type IncomingMessage, request } from "node:http"
 import { setTimeout as delay } from "node:timers/promises"
 import { expect, onTestFinished, test } from "vitest"
@@ -158,6 +159,59 @@ test("with no desk, the CLI prints tailnet URLs and opens nothing", async () => 
     "dashboard: no page open, and none opened since desk is off\n",
   )
   expect(server.launched()).toBe("")
+})
+
+test("with no desk, a desk following on the tailnet hears of each page the CLI shows", async () => {
+  const server = await startRemoteServer({ config: { desk: false } })
+  onTestFinished(server.stop)
+  const api = server.pages - 1
+  /** /shown on the API port, as Serve forwards it from `user` */
+  const shown = (user: string, method = "GET") =>
+    request(`${server.origin}/shown`, {
+      method,
+      headers: { host: `${host}:${api}`, "tailscale-user-login": user },
+    }).end(method === "POST" ? JSON.stringify({}) : undefined)
+  const [res] = (await once(shown(login), "response")) as [IncomingMessage]
+  onTestFinished(() => void res.destroy())
+  expect(res.statusCode).toBe(200)
+  expect(res.headers["content-type"]).toBe("text/event-stream")
+  res.setEncoding("utf8")
+  let stream = ""
+  res.on("data", (chunk: string) => (stream += chunk))
+  /** The events so far */
+  const events = () =>
+    [...stream.matchAll(/^data: (.*)$/gm)].map(([, data]) => JSON.parse(data))
+
+  writeFileSync(join(server.root, "doc.md"), "# Doc")
+  const doc = new URL((await server.cli(["tool", "doc", "doc.md"])).stdout.trim())
+  writeFileSync(join(server.root, "index.html"), "<p>page</p>")
+  const page = new URL((await server.cli(["tool", "page", "index.html"])).stdout.trim())
+  execFileSync("jj", ["git", "init"], { cwd: server.root, stdio: "pipe" })
+  const diff = new URL((await server.cli(["tool", "diff", "-r", "@"])).stdout.trim())
+  // The page's own URL, as the CLI printed it, with no host in the event
+  const at = (url: URL) => url.pathname + url.search
+  const expected = [
+    { path: at(doc), name: "doc.md", kind: "doc" },
+    // An index.html's window is named after its directory
+    { path: at(page), name: basename(server.root), kind: "page" },
+    { path: at(diff), name: "skepsis", kind: "skepsis" },
+  ]
+  for (let i = 0; i < 50 && events().length < 3; i++) await delay(20)
+  expect(events()).toEqual(expected)
+  // Only the CLI on this machine says what it showed
+  const [posted] = (await once(shown(login, "POST"), "response")) as [IncomingMessage]
+  posted.resume()
+  expect(posted.statusCode).toBe(403)
+  const [other] = (await once(shown("other"), "response")) as [IncomingMessage]
+  other.resume()
+  expect(other.statusCode).toBe(403)
+  expect(server.launched()).toBe("")
+})
+
+test("a desk's server has no /shown, as its CLI shows its pages itself", async () => {
+  const server = await startRemoteServer({ config: { desk: true } })
+  onTestFinished(server.stop)
+  expect((await fetch(`${server.origin}/shown`)).status).toBe(404)
 })
 
 test("a bad config stops the server and the CLI, saying where and why", async () => {
