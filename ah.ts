@@ -58,6 +58,7 @@ import { makeStateDir } from "./platform/paths.ts"
 import { boxCss } from "./views/dashboard/box.ts"
 import { die, portOption } from "./cli/shared.ts"
 import { installProblems } from "./platform/install_check.ts"
+import { configPath, readConfig } from "./platform/config.ts"
 import { servableFile } from "./platform/servable.ts"
 import { scrubSessionEnv } from "./platform/session.ts"
 import {
@@ -123,6 +124,8 @@ interface ViewRoutes {
 
 async function serve(port: number) {
   const startedAt = Date.now()
+  // Once, before anything else: a bad file stops the server here
+  const config = readConfig()
   // A throw in an event listener or a promise nobody awaits would end the
   // server, and every page's socket and editor pane with it. So far each has
   // been one request's problem, so it's logged and the server carries on.
@@ -252,10 +255,10 @@ async function serve(port: number) {
   // A stack page's PR body, the stacks and files a home page lists, and the
   // notes a page's buttons ask for (views/workspaces/app.ts) open in a
   // window, as `ah tool doc` or `ah tool page` would open them, or on
-  // another device, in the tab that asked. Bound either way, so the file's
-  // agent is there before the page loads. Like a file the CLI shows, one ah
-  // won't serve is refused.
-  const present = presenter({ api: port, pages: pagesPort })
+  // another device or a machine with no desk, in the tab that asked. Bound
+  // either way, so the file's agent is there before the page loads. Like a
+  // file the CLI shows, one ah won't serve is refused.
+  const present = presenter({ api: port, pages: pagesPort }, config.desk)
   const openFile: OpenFile = async (path, agent, req) => {
     if (!(await servableFile(path))) return refused(path)
     const html = fileKind(path) === "page"
@@ -411,6 +414,8 @@ async function serve(port: number) {
   writePidFile(defaultFiles(), port)
   console.error(`ah: serving http://127.0.0.1:${port} (pid ${process.pid})`)
   console.error(`ah: serving html pages on http://127.0.0.1:${pagesPort}`)
+  if (!config.desk)
+    console.error(`ah: no desk (${configPath()}), so pages open as URLs, never in windows`)
   setUp()
   const found = await identity
   if (found)

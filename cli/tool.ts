@@ -20,17 +20,17 @@ import {
   absolute,
   newPathOrDie,
   openablePathOrDie,
+  printRemoteUrl,
+  showFile,
   showInServer,
-  showPage,
 } from "./files.ts"
 import { dashboard } from "./dashboard.ts"
 import { tracker } from "./tracker.ts"
+import { readConfig } from "../platform/config.ts"
 import { showUrl } from "../platform/window.ts"
 import { focusHere } from "../platform/focus.ts"
 import { openFloat } from "../platform/rex.ts"
 import { currentAddress, currentAgent } from "../platform/session.ts"
-import type { Status } from "../platform/server.ts"
-import { tailscaleServeHints } from "../platform/tailscale.ts"
 import { mergeDisk } from "../views/doc/merge.ts"
 import { docFormat } from "../views/doc/doc.ts"
 import { STACK_FILE } from "../views/stack/data.ts"
@@ -117,27 +117,6 @@ async function pickStack(): Promise<string> {
  * `ah message send`. */
 const isUrl = (arg: string) => /^https?:\/\//i.test(arg) && URL.canParse(arg)
 
-/** Print the server's Tailscale Serve HTTPS URL for `url`, and print
- * `tailscale serve` commands on stderr for any unmapped port (`port` or
- * `port + 1`): pages on each port link to the other */
-async function printRemoteUrl(url: URL, port: number) {
-  const host = (await callServer<Status>(serverUrl(port, "status?remote"))).tailscale?.host
-  if (!host)
-    die(
-      "ah: the ah server has no Tailscale identity (Tailscale isn't connected, or tailscale isn't on the server's PATH); if Tailscale just connected, retry in 30 seconds",
-    )
-  // The pages port is the one above the API port
-  const hints = await tailscaleServeHints([port, port + 1], host)
-  if (hints.length)
-    console.error(
-      `ah: not served on Tailscale yet; run:\n${hints.map((h) => `  ${h}`).join("\n")}`,
-    )
-  const remote = new URL(url.href)
-  remote.protocol = "https:"
-  remote.hostname = host
-  console.log(remote.href)
-}
-
 /** Show a file in its tool's page, bound to this agent */
 async function openFile(
   path: string,
@@ -148,16 +127,11 @@ async function openFile(
 ) {
   const { url, views } = await showInServer(fileKind(path), port, path)
   for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value)
-  if (remote) {
-    url.searchParams.set("in", "tab")
-    return await printRemoteUrl(url, port)
-  }
-  await showPage(place, url, path, views)
-  console.log(url.href)
+  await showFile(place, url, path, views, port, remote)
 }
 
 const BINDING =
-  "Comments go to the agent session this command runs in, or run from a shell in Rex, to an agent in its tab, which it asks you to pick if there are several; the file stays bound to that agent until another opens it. A window or tab comes to the front when run from a shell, or from an agent whose Rex pane has focus with Rex the frontmost app; otherwise it opens without taking focus. A file already shown in a window keeps that window, which comes to the front under the same rule. Prints the page's URL, which keeps working across server restarts."
+  "Comments go to the agent session this command runs in, or run from a shell in Rex, to an agent in its tab, which it asks you to pick if there are several; the file stays bound to that agent until another opens it. A window or tab comes to the front when run from a shell, or from an agent whose Rex pane has focus with Rex the frontmost app; otherwise it opens without taking focus. A file already shown in a window keeps that window, which comes to the front under the same rule. Prints the page's URL, which keeps working across server restarts. With `desk` off in ah's config, it opens nothing and prints the page's Tailscale URL, as --remote does."
 
 const doc = new Command("doc")
   .summary("A markdown or AsciiDoc file to write with the agent")
@@ -229,12 +203,13 @@ doc
       const block =
         process.env.REX_BLOCK ?? die("ah tool doc --in float: not running in Rex")
       // It covers the caller's pane, so it takes focus by the same rule as a
-      // window: when the person is looking at that pane
-      const { take } = await focusHere()
+      // window: when the person is looking at that pane. With no desk to ask,
+      // that's when they ran it from their own shell.
+      const focus = readConfig().desk ? (await focusHere()).take : !currentAgent()
       return await openFloat(block, {
         label: basename(path),
         command: ["glow", "--tui", path],
-        focus: take,
+        focus,
       })
     }
     if (place === "here") return await runInherited("glow", ["--tui", path])
@@ -271,7 +246,7 @@ doc
 const page = new Command("page")
   .summary("An HTML page the agent wrote, or any URL")
   .description(
-    `Open an HTML file as it is, with comments and chat that go to the agent. ${BINDING}\n\nGiven an http(s) URL instead of a file, open it in a window named --name or a tab. Nothing is bound to it and it has no conversation. The URL can come last, so a tool can append it to \`ah tool page --name <name>\`.`,
+    `Open an HTML file as it is, with comments and chat that go to the agent. ${BINDING}\n\nGiven an http(s) URL instead of a file, open it in a window named --name or a tab. Nothing is bound to it and it has no conversation. With \`desk\` off in ah's config, it only prints the URL. The URL can come last, so a tool can append it to \`ah tool page --name <name>\`.`,
   )
   .argument("<file>", "an HTML file, or any http(s) URL")
   .addOption(
@@ -293,11 +268,13 @@ const page = new Command("page")
     if (isUrl(file)) {
       if (remote) die("ah tool page --remote: only for local HTML files served by ah")
       const dockName = name ?? new URL(file).hostname
-      await showUrl(place, file, {
-        name: dockName,
-        badge: dockName.charAt(0).toUpperCase(),
-        color: "#475569",
-      })
+      // With no desk, the URL is all there is to give
+      if (readConfig().desk)
+        await showUrl(place, file, {
+          name: dockName,
+          badge: dockName.charAt(0).toUpperCase(),
+          color: "#475569",
+        })
       return console.log(file)
     }
     if (name !== undefined)
@@ -344,7 +321,7 @@ const home = new Command("home")
 const diff = new Command("diff")
   .summary("A jj diff review in skepsis")
   .description(
-    "Open a jj diff in skepsis, hosted in ah's server, with Send comments going to this agent session (or an agent in this Rex tab). Defaults to the fork point from trunk to @. Pass --remote to print a Tailscale HTTPS URL without opening a window.",
+    "Open a jj diff in skepsis, hosted in ah's server, with Send comments going to this agent session (or an agent in this Rex tab). Defaults to the fork point from trunk to @. Pass --remote to print a Tailscale HTTPS URL without opening a window, which is what it does with `desk` off in ah's config.",
   )
   .option("-r, --rev <revset>", "Revision or revset to diff")
   .option("-f, --from <rev>", "Start revision for a range diff")
@@ -377,7 +354,7 @@ const diff = new Command("diff")
       },
     )
     const url = new URL(path, serverUrl(port, ""))
-    if (remote) return await printRemoteUrl(url, port)
+    if (remote || !readConfig().desk) return await printRemoteUrl(url, port)
     await showUrl(place, url.href, { name: "skepsis", badge: "S", color: "#475569" }, true)
     console.log(url.href)
   })

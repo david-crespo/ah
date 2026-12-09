@@ -10,7 +10,7 @@ import { HOME_FILE } from "./data.ts"
 import { homeApp } from "./routes.ts"
 
 const opened: string[] = []
-const present = presenter({ api: 7420, pages: 7421 })
+const present = presenter({ api: 7420, pages: 7421 }, true)
 const app = homeApp(
   () => [],
   (path, _agent, req) =>

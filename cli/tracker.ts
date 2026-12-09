@@ -11,8 +11,8 @@ import {
   absolute,
   newPathOrDie,
   openablePathOrDie,
+  showFile,
   showInServer,
-  showPage,
 } from "./files.ts"
 import { ensureDashboardPage } from "./dashboard.ts"
 import { status } from "../platform/server.ts"
@@ -65,10 +65,7 @@ tracker
     // leaves the binding alone
     const { url, views } = await showInServer(fileKind(path), port, path)
     await postJson(port, "current-tracker", { agent, path, current: !place })
-    if (place) {
-      await showPage(place, url, path, views)
-      return console.log(url.href)
-    }
+    if (place) return await showFile(place, url, path, views, port)
     console.log(`the tracker: ${path}`)
     // The dashboard already shows the new tracker, so an open one stays
     // behind whatever the user is looking at

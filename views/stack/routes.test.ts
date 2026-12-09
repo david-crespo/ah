@@ -78,7 +78,7 @@ test("a PR's Body button opens a window, or remotely gives its Tailscale URL", a
     JSON.stringify({ prs: [{ tip: "one", title: "One", body: "one.md" }] }),
   )
   const opened: string[] = []
-  const present = presenter({ api: 7420, pages: 7421 })
+  const present = presenter({ api: 7420, pages: 7421 }, true)
   const app = stackApp(
     (path, _agent, req) =>
       present(req, "api", `/${basename(path)}`, async () => {

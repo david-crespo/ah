@@ -26,10 +26,11 @@ export type OpenFile = (
 ) => Promise<Response>
 
 /** Show one of ah's pages, at `path` on the API or pages port, to the client
- * that sent `req`: a local request opens a window of its URL (204), and a
- * Tailscale one gets `{ url }` to navigate to, since there's no window there */
+ * that sent `req`: a local request on a machine with a desk opens a window of
+ * its URL (204). Any other gets `{ url }` to navigate to, since there's no
+ * window where it is. */
 export const presenter =
-  (ports: { api: number; pages: number }) =>
+  (ports: { api: number; pages: number }, desk: boolean) =>
   async (
     req: Request,
     where: "api" | "pages",
@@ -37,7 +38,7 @@ export const presenter =
     window: (url: string) => Promise<void>,
   ): Promise<Response> => {
     const url = `${requestOrigin(ports[where], req)}${path}`
-    if (url.startsWith("https:")) return Response.json({ url })
+    if (!desk || url.startsWith("https:")) return Response.json({ url })
     await window(url)
     return new Response(null, { status: 204 })
   }

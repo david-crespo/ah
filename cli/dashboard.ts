@@ -5,6 +5,7 @@
 import { Command } from "@commander-js/extra-typings"
 import { callServer, ensureStarted, portOption, serverUrl } from "./shared.ts"
 import { status } from "../platform/server.ts"
+import { readConfig } from "../platform/config.ts"
 import { focusHere } from "../platform/focus.ts"
 import { currentAgent } from "../platform/session.ts"
 import { focusWindow, openWindow } from "../platform/window.ts"
@@ -20,20 +21,23 @@ async function dashboardStatus(port: number): Promise<string> {
 }
 
 /** Make sure a dashboard page is open to show what we just put in it,
- * opening one if there is none. With `raise`, an open one's window comes
- * forward if `focusHere` allows; without, it stays where it is, since it
- * updates in place. Returns a status line like dashboardStatus. */
+ * opening one if there is none, unless the machine has no desk. With
+ * `raise`, an open one's window comes forward if `focusHere` allows;
+ * without, it stays where it is, since it updates in place. Returns a status
+ * line like dashboardStatus. */
 export async function ensureDashboardPage(
   port: number,
   { otherDisplay = true, raise = true }: { otherDisplay?: boolean; raise?: boolean } = {},
 ): Promise<string> {
+  const { desk } = readConfig()
   const s = await status(port)
   if (s?.pages) {
-    if (raise && (await focusHere()).take) await focusWindow(dashboardUrl(port))
+    if (desk && raise && (await focusHere()).take) await focusWindow(dashboardUrl(port))
     return await dashboardStatus(port)
   }
-  // Taking focus only as `focusHere` allows
   await ensureStarted(port)
+  if (!desk) return "dashboard: no page open, and none opened since desk is off"
+  // Taking focus only as `focusHere` allows
   await openWindow(
     dashboardUrl(port),
     { name: "Dashboard", badge: "ah", color: "#4f46e5", otherDisplay },
@@ -52,7 +56,7 @@ dashboard
   .command("open", { isDefault: true })
   .summary("Open the dashboard window")
   .description(
-    "Open the dashboard window, or if it's already open, keep that one. The window comes to the front when run from a shell, or from an agent whose Rex pane has focus with Rex the frontmost app; otherwise it opens or stays without taking focus.",
+    "Open the dashboard window, or if it's already open, keep that one. The window comes to the front when run from a shell, or from an agent whose Rex pane has focus with Rex the frontmost app; otherwise it opens or stays without taking focus. With `desk` off in ah's config, it opens nothing and says so.",
   )
   .option(
     "--no-other-display",

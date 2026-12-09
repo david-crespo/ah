@@ -122,7 +122,7 @@ test("a workspaces.json that isn't a list of workspaces says so", async () => {
 
 test("a remote diff request gets its Tailscale URL instead of opening a window", async () => {
   const opened: string[] = []
-  const present = presenter({ api: 7420, pages: 7421 })
+  const present = presenter({ api: 7420, pages: 7421 }, true)
   const routes = diffApp((spec, req) =>
     present(
       req,

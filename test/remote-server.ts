@@ -1,11 +1,21 @@
-// Run the CLI server with its own state and a fixed Tailscale identity.
-// Requests go to loopback with the headers Serve would forward.
-import { spawn } from "node:child_process"
+// Run the CLI server with its own state and config and a fixed Tailscale
+// identity. Requests go to loopback with the headers Serve would forward.
+// `open`, `osascript`, and `lsappinfo` are fakes that only note that they
+// ran, so nothing reaches the desk.
+import { execFile, spawn } from "node:child_process"
 import { randomInt } from "node:crypto"
 import { once } from "node:events"
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { status } from "../platform/server.ts"
 import { assetPath } from "../platform/assets.ts"
@@ -13,18 +23,33 @@ import { assetPath } from "../platform/assets.ts"
 export const host = "mac.tail1234.ts.net"
 export const login = "alice@example.com"
 
-export async function startRemoteServer() {
+/** `config` is written to the server's config.json before it starts */
+export async function startRemoteServer({ config }: { config?: object } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "ah-remote-")))
   const identity = {
     Self: { DNSName: host + ".", UserID: 42 },
     User: { 42: { LoginName: login } },
   }
-  writeFileSync(
-    join(root, "tailscale"),
-    `#!/bin/sh\necho '${JSON.stringify(identity)}'\n`,
-    { mode: 0o755 },
-  )
-  writeFileSync(join(root, "rex"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
+  const script = (name: string, body: string) =>
+    writeFileSync(join(root, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
+  script("tailscale", `echo '${JSON.stringify(identity)}'`)
+  script("rex", "exit 1")
+  const launches = join(root, "launched")
+  for (const name of ["open", "osascript", "lsappinfo"])
+    script(name, `echo ${name} "$@" >> ${launches}`)
+  const configFile = join(root, "config", "ah", "config.json")
+  if (config) {
+    mkdirSync(dirname(configFile), { recursive: true })
+    writeFileSync(configFile, JSON.stringify(config))
+  }
+
+  const env = {
+    PATH: root + ":" + process.env.PATH,
+    HOME: root,
+    XDG_STATE_HOME: root,
+    XDG_CACHE_HOME: root,
+    XDG_CONFIG_HOME: join(root, "config"),
+  }
 
   // ah needs two adjacent ports. Retry if either was already taken.
   for (let attempt = 0; ; attempt++) {
@@ -33,15 +58,7 @@ export async function startRemoteServer() {
     const server = spawn(
       process.execPath,
       [assetPath("ah.ts"), "server", "serve", "--port", String(api)],
-      {
-        env: {
-          PATH: root + ":" + process.env.PATH,
-          HOME: root,
-          XDG_STATE_HOME: root,
-          XDG_CACHE_HOME: root,
-        },
-        stdio: ["ignore", "ignore", "pipe"],
-      },
+      { env, stdio: ["ignore", "ignore", "pipe"] },
     )
     const exited = once(server, "exit")
     async function stop() {
@@ -77,6 +94,19 @@ export async function startRemoteServer() {
       if (!res.ok) throw new Error(await res.text())
       return ((await res.json()) as { url: string }).url
     }
-    return { origin, pages, root, bind, stop }
+    /** Run an `ah` command on this server, from its home, as from a shell */
+    const cli = (...args: string[]) =>
+      new Promise<{ code: number; stdout: string; stderr: string }>((resolve) =>
+        execFile(
+          process.execPath,
+          [assetPath("ah.ts"), ...args, "--port", String(api)],
+          { env, cwd: root },
+          (error, stdout, stderr) =>
+            resolve({ code: error ? Number(error.code) : 0, stdout, stderr }),
+        ),
+      )
+    /** The fakes' runs so far, a line each */
+    const launched = () => (existsSync(launches) ? readFileSync(launches, "utf8") : "")
+    return { origin, pages, root, configFile, bind, cli, launched, stop }
   }
 }

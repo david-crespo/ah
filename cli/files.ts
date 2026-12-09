@@ -9,7 +9,9 @@ import { callServer, die, ensureStarted, portOption, serverUrl } from "./shared.
 import { pickAgentNear } from "./agents.ts"
 import { showUrl, windowName } from "../platform/window.ts"
 import { currentAgent, currentAddress } from "../platform/session.ts"
-import { status } from "../platform/server.ts"
+import { type Status, status } from "../platform/server.ts"
+import { readConfig } from "../platform/config.ts"
+import { tailscaleServeHints } from "../platform/tailscale.ts"
 import { openable, rootFinder } from "../core/workspace.ts"
 import { FILE_KINDS, type FileKind, fileKind } from "../model.ts"
 import type { FileInfo, Location } from "../subjects/files/files.ts"
@@ -106,6 +108,47 @@ function whereCommentsGo({ address, addressAlive, via }: FileInfo): string {
     case "workspace":
       return `comments go to ${address}, an agent in this file's workspace`
   }
+}
+
+/** Print the server's Tailscale Serve HTTPS URL for `url`, and print
+ * `tailscale serve` commands on stderr for any unmapped port (`port` or
+ * `port + 1`): pages on each port link to the other */
+export async function printRemoteUrl(url: URL, port: number) {
+  const host = (await callServer<Status>(serverUrl(port, "status?remote"))).tailscale?.host
+  if (!host)
+    die(
+      "ah: the ah server has no Tailscale identity (Tailscale isn't connected, or tailscale isn't on the server's PATH); if Tailscale just connected, retry in 30 seconds",
+    )
+  // The pages port is the one above the API port
+  const hints = await tailscaleServeHints([port, port + 1], host)
+  if (hints.length)
+    console.error(
+      `ah: not served on Tailscale yet; run:\n${hints.map((h) => `  ${h}`).join("\n")}`,
+    )
+  const remote = new URL(url.href)
+  remote.protocol = "https:"
+  remote.hostname = host
+  console.log(remote.href)
+}
+
+/** Show `path`'s page at `url`, from the server at `port`, as `showPage`
+ * does, and print its URL. With `remote`, or on a machine with no desk,
+ * print its Tailscale URL instead and show nothing here. */
+export async function showFile(
+  place: "window" | "tab",
+  url: URL,
+  path: string,
+  shown: Location[],
+  port: number,
+  remote = false,
+) {
+  if (remote || !readConfig().desk) {
+    // It's read in a browser tab on another device
+    url.searchParams.set("in", "tab")
+    return await printRemoteUrl(url, port)
+  }
+  await showPage(place, url, path, shown)
+  console.log(url.href)
 }
 
 /** `path`'s page in a window of its own or a tab of the default browser,
