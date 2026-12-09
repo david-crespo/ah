@@ -1,7 +1,8 @@
 import { once } from "node:events"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { type IncomingMessage, request } from "node:http"
+import { setTimeout as delay } from "node:timers/promises"
 import { expect, onTestFinished, test } from "vitest"
 import { WebSocket } from "ws"
 import { host, login, startRemoteServer } from "./test/remote-server.ts"
@@ -111,18 +112,18 @@ test("with no desk, the CLI prints tailnet URLs and opens nothing", async () => 
   onTestFinished(server.stop)
   const api = server.pages - 1
   writeFileSync(join(server.root, "doc.md"), "# Doc")
-  const doc = await server.cli("tool", "doc", "doc.md")
+  const doc = await server.cli(["tool", "doc", "doc.md"])
   expect(doc.stdout).toMatch(
     new RegExp(`^https://${host}:${api}/view/doc/[^/]+/\\?in=tab\n$`),
   )
   writeFileSync(join(server.root, "index.html"), "<p>page</p>")
-  const page = await server.cli("tool", "page", "index.html")
+  const page = await server.cli(["tool", "page", "index.html"])
   expect(page.stdout).toMatch(
     new RegExp(`^https://${host}:${server.pages}/view/page/[^/]+/\\?in=tab\n$`),
   )
-  const url = await server.cli("tool", "page", "https://example.com/")
+  const url = await server.cli(["tool", "page", "https://example.com/"])
   expect(url.stdout).toBe("https://example.com/\n")
-  const dashboard = await server.cli("tool", "dashboard")
+  const dashboard = await server.cli(["tool", "dashboard"])
   expect(dashboard.stdout).toBe(
     "dashboard: no page open, and none opened since desk is off\n",
   )
@@ -137,9 +138,50 @@ test("a bad config stops the server and the CLI, saying where and why", async ()
   onTestFinished(server.stop)
   mkdirSync(dirname(server.configFile), { recursive: true })
   writeFileSync(server.configFile, '{"desk": "no"}')
-  const dashboard = await server.cli("tool", "dashboard")
+  const dashboard = await server.cli(["tool", "dashboard"])
   expect(dashboard.code).toBe(1)
   expect(dashboard.stderr).toBe(`ah: ${server.configFile}: desk should be a boolean\n`)
+})
+
+/** A Rex with one tab, whose one pane is b1, that notes each tab title set
+ * in $HOME/labels. Its event stream ends after a second, and the server
+ * reads the tab again when it starts another. */
+const oneTab = `case "$*" in
+  *" events "*) sleep 1 ;;
+  *session.list_blocks*) echo '{"blocks":[]}' ;;
+  *session.list*) echo '{"sessions":[{"session_id":"s1"}]}' ;;
+  *session.view*) echo '${JSON.stringify({
+    active_window_id: "w1",
+    windows: [
+      {
+        window_id: "w1",
+        label: "",
+        focused_block_id: "b1",
+        layers: [{ blocks: [{ block_id: "b1" }] }],
+      },
+    ],
+  })}' ;;
+  *set_window_label*) echo "$*" >> "$HOME/labels"; echo '{}' ;;
+  *) echo '{}' ;;
+esac`
+
+test("with titles off, the server sets no tab title", async () => {
+  /** The titles set within `ms` of the pane's shell reporting its label */
+  const labels = async (ms: number, config?: object) => {
+    const server = await startRemoteServer({ config, rex: oneTab })
+    onTestFinished(server.stop)
+    await server.cli(["hook", "shell", "mylabel"], { REX_BLOCK: "b1" })
+    const file = join(server.root, "labels")
+    const set = () => (existsSync(file) ? readFileSync(file, "utf8") : "")
+    const start = Date.now()
+    // The fake creates the file before it writes the line
+    while (Date.now() - start < ms && !set()) await delay(50)
+    return { set: set(), took: Date.now() - start }
+  }
+  // With titles on, the shell's label is the tab's title
+  const on = await labels(5000)
+  expect(on.set).toContain("mylabel")
+  expect((await labels(Math.max(1000, 3 * on.took), { titles: false })).set).toBe("")
 })
 
 test("nothing may frame the API port, and only the dashboard the pages port", async () => {

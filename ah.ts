@@ -305,7 +305,9 @@ async function serve(port: number) {
     core,
     setupProblems: () => installProblems().filter((p) => !p.optional),
   })
-  const tabTitles = new TitleSetter()
+  // Off for a second server on the same Rex, which would fight the first one
+  // over the titles
+  const tabTitles = config.titles ? new TitleSetter() : null
   const routes = {
     dashboard: dashboardBackend,
     doc: docBackend,
@@ -318,7 +320,7 @@ async function serve(port: number) {
   // workspace has which tracker). One that throws on a Rex update mustn't
   // keep it from the others, or take down the watcher.
   const onRex = (rex: RexState) => {
-    for (const watcher of [core, dashboardBackend, tabTitles]) {
+    for (const watcher of [core, dashboardBackend, ...(tabTitles ? [tabTitles] : [])]) {
       try {
         watcher.onRex(rex)
       } catch (e) {
@@ -328,8 +330,10 @@ async function serve(port: number) {
   }
   void watchRex(onRex)
   onRexHealth(() => dashboardBackend.setRexTrouble(rexTrouble(rexHealth())))
-  tabTitles.onRegistry(core.registry)
-  core.subscribe((registry) => tabTitles.onRegistry(registry))
+  if (tabTitles) {
+    tabTitles.onRegistry(core.registry)
+    core.subscribe((registry) => tabTitles.onRegistry(registry))
+  }
   // What windows show, so an agent hears when one it opened closes
   core.watchShowing(() => ({
     files: [...docBackend.files.presence(), ...pageBackend.files.presence()],
@@ -377,7 +381,7 @@ async function serve(port: number) {
     }
     if (pathname.startsWith("/core/"))
       return core.handle(req, pathname.slice("/core/".length))
-    if (pathname === "/tabtitles") return Response.json(tabTitles.tabs)
+    if (pathname === "/tabtitles") return Response.json(tabTitles?.tabs ?? [])
     if (pathname === "/status") {
       const identity = searchParams.has("remote")
         ? await tailscale.refresh()
@@ -416,6 +420,7 @@ async function serve(port: number) {
   console.error(`ah: serving html pages on http://127.0.0.1:${pagesPort}`)
   if (!config.desk)
     console.error(`ah: no desk (${configPath()}), so pages open as URLs, never in windows`)
+  if (!config.titles) console.error(`ah: tab titles are off (${configPath()})`)
   setUp()
   const found = await identity
   if (found)

@@ -13,9 +13,15 @@ export interface Config {
    * browser tabs here and asks what has focus; without one, pages are read
    * from other devices, so ah gives their URLs instead. */
   desk: boolean
+  /** Whether the server sets Rex tab titles. Apart from `desk`, since a
+   * machine with no desk may still run the Rex server whose tabs these are. */
+  titles: boolean
 }
 
-const TYPES = { desk: "boolean" } as const satisfies Record<keyof Config, string>
+const TYPES = { desk: "boolean", titles: "boolean" } as const satisfies Record<
+  keyof Config,
+  string
+>
 
 export const configPath = () =>
   join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "ah", "config.json")
@@ -24,7 +30,7 @@ export const configPath = () =>
  * the path, on a file that isn't a JSON object of known keys with the right
  * types. */
 export function readConfig(path = configPath()): Config {
-  const config: Config = { desk: process.platform === "darwin" }
+  const config: Config = { desk: process.platform === "darwin", titles: true }
   let text: string
   try {
     text = readFileSync(path, "utf8")

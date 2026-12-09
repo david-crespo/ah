@@ -94,6 +94,7 @@ Pass `--remote` to `ah tool doc`, `ah tool page`, `ah tool stack`, `ah tool home
 ```
 
 - `desk` (default: `true` on macOS, `false` elsewhere): whether someone sits at this machine. With it off, nothing opens a window or a browser tab, and nothing asks which app has focus. `ah tool doc`, `page`, `diff`, `stack`, `home`, and `tracker add --in` print the page's Tailscale URL, as `--remote` does. Buttons on pages that would open a window send the tab to the page instead, here as on a phone. `ah tool dashboard` and `ah tool tracker add` open no dashboard and say so. The server still serves the dashboard for other devices. `--in split` and `--in float` still show a doc with glow in a Rex pane.
+- `titles` (default: `true`): whether the server sets Rex tab titles ([Tab titles](#tab-titles)). It's apart from `desk` because a machine with no desk can still run the Rex server whose tabs these are.
 
 ### A second server
 
@@ -102,9 +103,11 @@ To run a second server next to the main one, for example to try a change, give i
 ```sh
 export XDG_STATE_HOME=$TMPDIR/ah2/state XDG_CONFIG_HOME=$TMPDIR/ah2/config
 mkdir -p $XDG_CONFIG_HOME/ah
-echo '{ "desk": false }' > $XDG_CONFIG_HOME/ah/config.json
+echo '{ "desk": false, "titles": false }' > $XDG_CONFIG_HOME/ah/config.json
 ah server start --port 7520
 ah tool doc notes.md --port 7520
 ```
 
-Read its pages at their Tailscale URLs, which `ah tool doc` and the other tools print. That needs `tailscale serve --bg --https=7520 7520` and `tailscale serve --bg --https=7521 7521`, as in [From another device](#from-another-device). The CLI prints those two commands when they're missing. Agent hooks run `ah` with the default port, so their events go to the main server and not the second one.
+Turn `titles` off before it starts: both servers follow the same Rex, and each would keep setting tab titles back to its own. Agent hooks run `ah` with the default port, so their events go to the main server and not the second one.
+
+Read its pages at their Tailscale URLs, which `ah tool doc` and the other tools print. That needs `tailscale serve --bg --https=7520 7520` and `tailscale serve --bg --https=7521 7521`, as in [From another device](#from-another-device). The CLI prints those two commands when they're missing.

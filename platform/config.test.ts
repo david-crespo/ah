@@ -22,8 +22,8 @@ test("the file is under XDG_CONFIG_HOME", () => {
   expect(configPath()).toBe(join(dir, "ah", "config.json"))
 })
 
-test("with no file, the desk is on only on a Mac", () => {
-  expect(readConfig(file)).toEqual({ desk: process.platform === "darwin" })
+test("with no file, the desk is on only on a Mac, and tab titles are on", () => {
+  expect(readConfig(file)).toEqual({ desk: process.platform === "darwin", titles: true })
 })
 
 test("the file sets the desk", () => {
@@ -35,11 +35,17 @@ test("the file sets the desk", () => {
   expect(readConfig(file).desk).toBe(process.platform === "darwin")
 })
 
+test("the file turns off tab titles", () => {
+  write(JSON.stringify({ titles: false }))
+  expect(readConfig(file)).toEqual({ desk: process.platform === "darwin", titles: false })
+})
+
 test.each([
   ["not JSON", "{desk: false}", "isn't valid JSON"],
   ["not an object", "[]", "should be a JSON object"],
   ["null", "null", "should be a JSON object"],
   ["a wrong type", '{"desk": "no"}', "desk should be a boolean"],
+  ["a wrong type for titles", '{"titles": 0}', "titles should be a boolean"],
   ["an unknown key", '{"desks": false}', 'unknown key "desks"'],
 ])("a file that's %s is an error that says where and why", (_, text, problem) => {
   write(text)

@@ -23,8 +23,12 @@ import { assetPath } from "../platform/assets.ts"
 export const host = "mac.tail1234.ts.net"
 export const login = "alice@example.com"
 
-/** `config` is written to the server's config.json before it starts */
-export async function startRemoteServer({ config }: { config?: object } = {}) {
+/** `config` is written to the server's config.json before it starts, and
+ * `rex` is the body of the shell script the server runs as `rex` */
+export async function startRemoteServer({
+  config,
+  rex = "exit 1",
+}: { config?: object; rex?: string } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "ah-remote-")))
   const identity = {
     Self: { DNSName: host + ".", UserID: 42 },
@@ -33,7 +37,7 @@ export async function startRemoteServer({ config }: { config?: object } = {}) {
   const script = (name: string, body: string) =>
     writeFileSync(join(root, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 })
   script("tailscale", `echo '${JSON.stringify(identity)}'`)
-  script("rex", "exit 1")
+  script("rex", rex)
   const launches = join(root, "launched")
   for (const name of ["open", "osascript", "lsappinfo"])
     script(name, `echo ${name} "$@" >> ${launches}`)
@@ -94,13 +98,14 @@ export async function startRemoteServer({ config }: { config?: object } = {}) {
       if (!res.ok) throw new Error(await res.text())
       return ((await res.json()) as { url: string }).url
     }
-    /** Run an `ah` command on this server, from its home, as from a shell */
-    const cli = (...args: string[]) =>
+    /** Run an `ah` command on this server, from its home, as from a shell
+     * with `more` in its environment */
+    const cli = (args: string[], more: Record<string, string> = {}) =>
       new Promise<{ code: number; stdout: string; stderr: string }>((resolve) =>
         execFile(
           process.execPath,
           [assetPath("ah.ts"), ...args, "--port", String(api)],
-          { env, cwd: root },
+          { env: { ...env, ...more }, cwd: root },
           (error, stdout, stderr) =>
             resolve({ code: error ? Number(error.code) : 0, stdout, stderr }),
         ),
