@@ -72,9 +72,9 @@ import { isTaggedNode, TailscaleIdentity, tailscaleIdentity } from "./platform/t
 import { themeCss } from "./views/theme.ts"
 import { type FileKind, fileKind, type RexState } from "./model.ts"
 import { showPage, windows } from "./cli/files.ts"
-import { showUrl } from "./platform/window.ts"
+import { openWindow, showUrl } from "./platform/window.ts"
 import { viewWindow } from "./views/windows.ts"
-import { parseShown, ShownStreams } from "./views/follow.ts"
+import { followHost, parseShown, ShownStreams } from "./views/follow.ts"
 import {
   onRexHealth,
   type RexHealth,
@@ -437,8 +437,18 @@ async function serve(port: number) {
   console.error(`ah: serving http://127.0.0.1:${port} (pid ${process.pid})`)
   console.error(`ah: serving html pages on http://127.0.0.1:${pagesPort}`)
   if (!config.desk)
-    console.error(`ah: no desk (${configPath()}), so pages open as URLs, never in windows`)
+    console.error(
+      `ah: no desk (${configPath()}), so pages open at desks that follow this machine, or as URLs`,
+    )
   if (!config.titles) console.error(`ah: tab titles are off (${configPath()})`)
+  // The pages hosts show open here, never taking focus: the server has no
+  // agent, so focusHere would say to take it. A window already showing the
+  // page stays as it is.
+  if (config.desk)
+    for (const host of config.hosts)
+      followHost(host, (url, options) =>
+        openWindow(url, options, { take: false, front: null }, true),
+      )
   setUp()
   const found = await identity
   if (found)
