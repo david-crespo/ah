@@ -16,3 +16,15 @@ or building around it.
 Access control is strict. Because `ah` can send text to running coding agents,
 requests must be accepted only from the local machine and from David's own
 Tailscale login.
+
+## Where to work
+
+`~/.local/bin/ah` is a symlink to `ah.ts` in the main checkout, `~/repos/ah`,
+which is the default jj workspace. Every hook and command in every session runs
+whatever that working copy has, so don't edit versioned files there. Make a
+workspace with `jjw c <name>` and work in it. Files in `.claude/notes` are
+unversioned and shared between workspaces, so they can be edited from anywhere.
+
+To promote a rev that passed `npm run ci`, run `jj new <rev>` in the default
+workspace and then `ah server restart`. To go back, `jj new` the previous rev
+and restart.
