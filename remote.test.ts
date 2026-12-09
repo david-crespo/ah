@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { basename, dirname, join } from "node:path"
 import { type IncomingMessage, request } from "node:http"
 import { setTimeout as delay } from "node:timers/promises"
+import { brotliDecompressSync, gunzipSync } from "node:zlib"
 import { expect, onTestFinished, test } from "vitest"
 import { WebSocket } from "ws"
 import { host, login, startRemoteServer } from "./test/remote-server.ts"
@@ -337,4 +338,99 @@ test("nothing may frame the API port, and only the dashboard the pages port", as
   expect(await csp(`http://127.0.0.1:${server.pages}${page}`)).toBe(
     `frame-ancestors 'self' http://localhost:${api} http://127.0.0.1:${api} https://${host}:${api}`,
   )
+})
+
+/** A GET of `path` on `port`, as Serve forwards it from a browser on the
+ * tailnet, with `headers` added, or from loopback with `local`: its status,
+ * headers, and body as sent */
+async function tailnetFetch(
+  port: number,
+  path: string,
+  headers: Record<string, string> = {},
+  local = false,
+) {
+  const serve = { host: `${host}:${port}`, "tailscale-user-login": login }
+  const req = request(`http://127.0.0.1:${port}${path}`, {
+    headers: { ...(local ? {} : serve), ...headers },
+  }).end()
+  const [res] = (await once(req, "response")) as [IncomingMessage]
+  const chunks: Buffer[] = []
+  for await (const chunk of res) chunks.push(chunk)
+  return { status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }
+}
+
+test("bundles and stylesheets come compressed to the tailnet, and as a 304 once the browser has them", async () => {
+  const server = await startRemoteServer()
+  onTestFinished(server.stop)
+  const api = server.pages - 1
+  for (const [port, path] of [
+    [api, "/github-markdown.css"],
+    [server.pages, "/view/page/chat.js"],
+  ] as const) {
+    const plain = await tailnetFetch(port, path)
+    expect(plain.status).toBe(200)
+    expect(plain.headers["content-encoding"]).toBeUndefined()
+    expect(plain.headers["cache-control"]).toBe("no-cache")
+    const etag = plain.headers.etag!
+    expect(etag).toMatch(/^W\/"/)
+    for (const [encoding, decode] of [
+      ["br", brotliDecompressSync],
+      ["gzip", gunzipSync],
+    ] as const) {
+      const res = await tailnetFetch(port, path, { "accept-encoding": encoding })
+      expect(res.headers["content-encoding"]).toBe(encoding)
+      expect(res.headers.vary).toBe("accept-encoding")
+      expect(res.headers.etag).toBe(etag)
+      expect(res.body.length).toBeLessThan(plain.body.length / 2)
+      expect(decode(res.body).equals(plain.body)).toBe(true)
+    }
+    const cached = await tailnetFetch(port, path, {
+      "accept-encoding": "br",
+      "if-none-match": etag,
+    })
+    expect(cached.status).toBe(304)
+    expect(cached.body.length).toBe(0)
+    // On loopback the bytes go as they are
+    const local = await tailnetFetch(port, path, { "accept-encoding": "br" }, true)
+    expect(local.headers["content-encoding"]).toBeUndefined()
+    expect(local.body.equals(plain.body)).toBe(true)
+  }
+})
+
+test("an event stream to the tailnet isn't compressed, and its events arrive as sent", async () => {
+  const server = await startRemoteServer()
+  onTestFinished(server.stop)
+  const api = server.pages - 1
+  const req = request(`${server.origin}/view/dashboard/events`, {
+    headers: {
+      host: `${host}:${api}`,
+      "tailscale-user-login": login,
+      "accept-encoding": "br",
+    },
+  }).end()
+  const [res] = (await once(req, "response")) as [IncomingMessage]
+  onTestFinished(() => void res.destroy())
+  expect(res.headers["content-type"]).toBe("text/event-stream")
+  expect(res.headers["content-encoding"]).toBeUndefined()
+  res.setEncoding("utf8")
+  let stream = ""
+  res.on("data", (chunk: string) => (stream += chunk))
+  for (let i = 0; i < 50 && !stream.includes("event: hello"); i++) await delay(20)
+  expect(stream).toContain("event: hello")
+})
+
+test("a range request for a doc's image is sent as it is", async () => {
+  const server = await startRemoteServer()
+  onTestFinished(server.stop)
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg">${"<rect/>".repeat(300)}</svg>`
+  writeFileSync(join(server.root, "pic.svg"), svg)
+  const doc = await server.bind("doc.md", "![pic](pic.svg)")
+  const path = `${doc}local?path=pic.svg`
+  const br = { "accept-encoding": "br" }
+  const ranged = await tailnetFetch(server.pages - 1, path, { ...br, range: "bytes=0-99" })
+  expect(ranged.headers["content-encoding"]).toBeUndefined()
+  expect(ranged.body.toString()).toBe(svg)
+  // Without the range, it's compressed like any SVG
+  const whole = await tailnetFetch(server.pages - 1, path, br)
+  expect(whole.headers["content-encoding"]).toBe("br")
 })

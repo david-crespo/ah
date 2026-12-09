@@ -143,7 +143,14 @@ test("with skepsis itself, a jj repo's diff loads", async () => {
   })
   const page = await get(view, path)
   expect(page.headers.get("content-type")).toContain("text/html")
-  expect(await page.text()).toContain("./assets/")
+  // Its assets' names have a hash of their content, so they're kept for
+  // good, and the page, whose name doesn't, isn't
+  expect(page.headers.get("cache-control")).toBe(null)
+  const script = (await page.text()).match(/src="\.\/(assets\/index-[\w-]{8}\.js)"/)![1]
+  const asset = await get(view, `${path}${script}`)
+  expect(asset.status).toBe(200)
+  expect(asset.headers.get("etag")).toBe(`W/"skepsis/${script}"`)
+  expect(asset.headers.get("cache-control")).toBe("max-age=31536000, immutable")
   const diff = await get(view, `${path}api/diff`)
   expect(diff.status).toBe(200)
   expect(await diff.text()).toContain("a.txt")

@@ -96,7 +96,15 @@ export class SkepsisView {
     }
     const url = new URL(req.url)
     url.pathname = `/${sub}`
-    return await app.fetch(new Request(url, req))
+    const res = await app.fetch(new Request(url, req))
+    if (!sub.startsWith("assets/") || res.status !== 200) return res
+    // skepsis's assets have a hash of their content in their names, so a
+    // name is the same body for good, in every diff, and the name serves as
+    // the ETag (platform/encoding.ts). The page that names them has none.
+    const headers = new Headers(res.headers)
+    headers.set("etag", `W/"skepsis/${sub}"`)
+    headers.set("cache-control", "max-age=31536000, immutable")
+    return new Response(res.body, { status: 200, headers })
   }
 
   #app(id: string, spec: DiffSpec): Promise<App> {

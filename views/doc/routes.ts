@@ -6,7 +6,7 @@
 // itself: bundle.js for a file's page, and preview.js with just the
 // <ah-markdown> element, for other pages that show a file.
 
-import { createReadStream } from "node:fs"
+import { createReadStream, readFileSync } from "node:fs"
 import { readFile, realpath, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join } from "node:path"
@@ -14,6 +14,7 @@ import { Readable } from "node:stream"
 import type { WebSocket } from "ws"
 import { assetPath } from "../../platform/assets.ts"
 import { ClientBundles } from "../../platform/bundle.ts"
+import { asset } from "../../platform/encoding.ts"
 import { plainlyUnder } from "../../platform/paths.ts"
 import { servableFile } from "../../platform/servable.ts"
 import { threadRoute } from "../../subjects/thread/routes.ts"
@@ -32,12 +33,18 @@ import { indexPage, page } from "./page.ts"
 import { escapeHtml } from "../escape.ts"
 import { mediaType } from "../mime.ts"
 
-const css = { "content-type": "text/css; charset=utf-8" }
-const stylesheets = new Set(["markdown.css", "xterm.css"])
-
 export class DocBackend {
   files: Files<LiveMarkdown>
   #bundles = new ClientBundles("doc")
+  #stylesheets = new Map(
+    ["markdown.css", "xterm.css"].map((name) => [
+      name,
+      asset(
+        readFileSync(assetPath(`views/doc/${name}`), "utf8"),
+        "text/css; charset=utf-8",
+      ),
+    ]),
+  )
 
   /** `port` is the server's, for telling the agent which one to answer, and
    * `directory` where the agents its files are bound to are now */
@@ -93,10 +100,8 @@ export class DocBackend {
       })
     }
     if (this.#bundles.has(rest)) return await this.#bundles.response(rest)
-    if (stylesheets.has(rest)) {
-      const text = await readFile(assetPath(`views/doc/${rest}`), "utf8")
-      return new Response(text, { headers: css })
-    }
+    const stylesheet = this.#stylesheets.get(rest)
+    if (stylesheet) return stylesheet()
     if (rest === "gh/blob") return await ghBlob(searchParams)
     if (rest === "gh/asset") {
       try {

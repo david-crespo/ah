@@ -54,6 +54,7 @@ import { Core } from "./core/core.ts"
 import { Upgrades } from "./core/upgrades.ts"
 import { TitleSetter } from "./core/tabtitle/setter.ts"
 import { assetPath } from "./platform/assets.ts"
+import { asset, encodeResponse } from "./platform/encoding.ts"
 import { upgradeState } from "./platform/state_version.ts"
 import { makeStateDir } from "./platform/paths.ts"
 import { boxCss } from "./views/dashboard/box.ts"
@@ -173,12 +174,13 @@ async function serve(port: number) {
         return await tailscale.allows(p, framedBy, req)
       }
       const gated = async (req: Request) => {
-        const res = (await allows(gateRequest(req.url, req.headers)))
+        const gate = gateRequest(req.url, req.headers)
+        const res = (await allows(gate))
           ? await fetch(req)
           : new Response("forbidden", { status: 403 })
-        // A copy, since a redirect's headers can't be changed. Appended, so
-        // a response's own policy applies too.
-        const framed = new Response(res.body, res)
+        // Compressed only from the tailnet, which Serve's headers mark
+        const framed = await encodeResponse(req, res, gate.proxied)
+        // Appended, so a response's own policy applies too
         framed.headers.append(
           "content-security-policy",
           frameAncestors(framedBy, tailscale.current),
@@ -234,20 +236,21 @@ async function serve(port: number) {
   // Before anything reads ah's state
   makeStateDir()
   for (const line of upgradeState()) console.error(line)
-  const css = themeCss() + boxCss()
+  const css = (text: string) => asset(text, "text/css; charset=utf-8")
+  const readCss = async (path: string) => css(await readFile(assetPath(path), "utf8"))
+  const theme = css(themeCss() + boxCss())
   // The stylesheet follows the OS theme, as the markdown pages do. The
   // dashboard is always dark, like the terminal, so its copy drops the light
   // theme.
-  const markdownCss = await readFile(assetPath("views/github-markdown.min.css"), "utf8")
-  const markdownDarkCss = markdownCss.replace(
-    "@media (prefers-color-scheme:light)",
-    "@media not all",
+  const markdown = await readFile(assetPath("views/github-markdown.min.css"), "utf8")
+  const markdownCss = css(markdown)
+  const markdownDarkCss = css(
+    markdown.replace("@media (prefers-color-scheme:light)", "@media not all"),
   )
-
-  const chatCss = await readFile(assetPath("views/thread/chat.css"), "utf8")
-  const taskListCss = await readFile(assetPath("views/page/task_list.css"), "utf8")
-  const stackCss = await readFile(assetPath("views/stack/stack.css"), "utf8")
-  const homeCss = await readFile(assetPath("views/home/home.css"), "utf8")
+  const chatCss = await readCss("views/thread/chat.css")
+  const taskListCss = await readCss("views/page/task_list.css")
+  const stackCss = await readCss("views/stack/stack.css")
+  const homeCss = await readCss("views/home/home.css")
 
   // The core: the agents, and where pages find the ones they're bound to
   const core = Core.load()
@@ -374,9 +377,6 @@ async function serve(port: number) {
   // CLI shows its pages itself.
   const shown = config.desk ? null : new ShownStreams()
 
-  const cssResponse = (text: string) =>
-    new Response(text, { headers: { "content-type": "text/css; charset=utf-8" } })
-
   const handler = async (req: Request) => {
     const { pathname, searchParams } = new URL(req.url)
     if (pathname === "/") return redirect("/view/dashboard/")
@@ -414,10 +414,10 @@ async function serve(port: number) {
         tailscale: identity && { host: identity.host },
       } satisfies Status)
     }
-    if (pathname === "/github-markdown.css") return cssResponse(markdownCss)
-    if (pathname === "/github-markdown-dark.css") return cssResponse(markdownDarkCss)
-    if (pathname === "/chat.css") return cssResponse(chatCss)
-    if (pathname === "/theme.css") return cssResponse(css)
+    if (pathname === "/github-markdown.css") return markdownCss()
+    if (pathname === "/github-markdown-dark.css") return markdownDarkCss()
+    if (pathname === "/chat.css") return chatCss()
+    if (pathname === "/theme.css") return theme()
     return new Response("not found", { status: 404 })
   }
 
@@ -428,10 +428,10 @@ async function serve(port: number) {
     if (script) return script
     const rest = pageRoute(pathname)
     if (rest !== undefined) return pageBackend.handlePage(req, rest)
-    if (pathname === "/chat.css") return cssResponse(chatCss)
-    if (pathname === "/task_list.css") return cssResponse(taskListCss)
-    if (pathname === "/stack.css") return cssResponse(stackCss)
-    if (pathname === "/home.css") return cssResponse(homeCss)
+    if (pathname === "/chat.css") return chatCss()
+    if (pathname === "/task_list.css") return taskListCss()
+    if (pathname === "/stack.css") return stackCss()
+    if (pathname === "/home.css") return homeCss()
     return new Response("not found", { status: 404 })
   }
   writePidFile(defaultFiles(), port)

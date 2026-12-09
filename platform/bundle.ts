@@ -6,6 +6,7 @@
 import { readFile } from "node:fs/promises"
 import type { FileKind } from "../model.ts"
 import { assetPath } from "./assets.ts"
+import { asset } from "./encoding.ts"
 
 /** Each view's bundles: served name to entry point in views/<view>/. A view
  * is a file kind's, or the dashboard. */
@@ -77,7 +78,7 @@ export async function buildClientBundle(view: ViewName, name: string): Promise<s
  * routes */
 export class ClientBundles {
   #view: ViewName
-  #built = new Map<string, Promise<string>>()
+  #built = new Map<string, Promise<() => Response>>()
 
   constructor(view: ViewName) {
     this.#view = view
@@ -87,13 +88,16 @@ export class ClientBundles {
     return Object.hasOwn(bundles[this.#view], name)
   }
 
-  get(name: string): Promise<string> {
+  #get(name: string): Promise<() => Response> {
     let bundle = this.#built.get(name)
     if (!bundle) {
-      bundle = buildClientBundle(this.#view, name).catch((e) => {
-        this.#built.delete(name) // retry on the next request
-        throw e
-      })
+      bundle = buildClientBundle(this.#view, name).then(
+        (code) => asset(code, "text/javascript; charset=utf-8"),
+        (e) => {
+          this.#built.delete(name) // retry on the next request
+          throw e
+        },
+      )
       this.#built.set(name, bundle)
     }
     return bundle
@@ -102,15 +106,13 @@ export class ClientBundles {
   /** Building takes a second or two, so a page's bundle starts when the page
    * is opened, and the page's request for it waits */
   prebuild(name: string) {
-    this.get(name).catch((e) => console.error(`ah: client bundle ${name} failed`, e))
+    this.#get(name).catch((e) => console.error(`ah: client bundle ${name} failed`, e))
   }
 
   /** The bundle as a response, or a 500 with the build error */
   async response(name: string): Promise<Response> {
     try {
-      return new Response(await this.get(name), {
-        headers: { "content-type": "text/javascript; charset=utf-8" },
-      })
+      return (await this.#get(name))()
     } catch (e) {
       return new Response(String(e), { status: 500 })
     }
