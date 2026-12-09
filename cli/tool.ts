@@ -18,6 +18,7 @@ import { callServer, die, ensureStarted, pickOne, portOption, serverUrl } from "
 import { pickAgentNear } from "./agents.ts"
 import {
   absolute,
+  browse,
   newPathOrDie,
   openablePathOrDie,
   printTailnetUrl,
@@ -133,7 +134,7 @@ async function openFile(
 }
 
 const BINDING =
-  "Comments go to the agent session this command runs in, or run from a shell in Rex, to an agent in its tab, which it asks you to pick if there are several; the file stays bound to that agent until another opens it. A window or tab comes to the front when run from a shell, or from an agent whose Rex pane has focus with Rex the frontmost app; otherwise it opens without taking focus. A file already shown in a window keeps that window, which comes to the front under the same rule. Prints the page's URL, which keeps working across server restarts. With `desk` off in ah's config, it opens nothing and prints the page's Tailscale URL, as --remote does."
+  "Comments go to the agent session this command runs in, or run from a shell in Rex, to an agent in its tab, which it asks you to pick if there are several; the file stays bound to that agent until another opens it. A window or tab comes to the front when run from a shell, or from an agent whose Rex pane has focus with Rex the frontmost app; otherwise it opens without taking focus. A file already shown in a window keeps that window, which comes to the front under the same rule. Prints the page's URL, which keeps working across server restarts. With `desk` off in ah's config, it prints the page's Tailscale URL instead and opens nothing on this machine: a desk that follows this one opens a window for the page, or if none does, $BROWSER gets the URL. --remote prints the URL alone."
 
 const doc = new Command("doc")
   .summary("A markdown or AsciiDoc file to write with the agent")
@@ -248,7 +249,7 @@ doc
 const page = new Command("page")
   .summary("An HTML page the agent wrote, or any URL")
   .description(
-    `Open an HTML file as it is, with comments and chat that go to the agent. ${BINDING}\n\nGiven an http(s) URL instead of a file, open it in a window named --name or a tab. Nothing is bound to it and it has no conversation. With \`desk\` off in ah's config, it only prints the URL. The URL can come last, so a tool can append it to \`ah tool page --name <name>\`.`,
+    `Open an HTML file as it is, with comments and chat that go to the agent. ${BINDING}\n\nGiven an http(s) URL instead of a file, open it in a window named --name or a tab. Nothing is bound to it and it has no conversation. With \`desk\` off in ah's config, it prints the URL and gives it to $BROWSER, even when a desk follows this machine, since it isn't one of ah's pages. The URL can come last, so a tool can append it to \`ah tool page --name <name>\`.`,
   )
   .argument("<file>", "an HTML file, or any http(s) URL")
   .addOption(
@@ -269,14 +270,18 @@ const page = new Command("page")
   .action(async (file, { in: place, chat, name, remote, port }) => {
     if (isUrl(file)) {
       if (remote) die("ah tool page --remote: only for local HTML files served by ah")
+      if (!readConfig().desk) {
+        // Printed first, as a $BROWSER that hangs can take 10 seconds. Not
+        // one of ah's pages, so no desk that follows this machine opens it.
+        console.log(file)
+        return await browse(file)
+      }
       const dockName = name ?? new URL(file).hostname
-      // With no desk, the URL is all there is to give
-      if (readConfig().desk)
-        await showUrl(place, file, {
-          name: dockName,
-          badge: badge(dockName),
-          color: "#475569",
-        })
+      await showUrl(place, file, {
+        name: dockName,
+        badge: badge(dockName),
+        color: "#475569",
+      })
       return console.log(file)
     }
     if (name !== undefined)
@@ -323,7 +328,7 @@ const home = new Command("home")
 const diff = new Command("diff")
   .summary("A jj diff review in skepsis")
   .description(
-    "Open a jj diff in skepsis, hosted in ah's server, with Send comments going to this agent session (or an agent in this Rex tab). Defaults to the fork point from trunk to @. Pass --remote to print a Tailscale HTTPS URL without opening a window, which is what it does with `desk` off in ah's config.",
+    "Open a jj diff in skepsis, hosted in ah's server, with Send comments going to this agent session (or an agent in this Rex tab). Defaults to the fork point from trunk to @. Pass --remote to print a Tailscale HTTPS URL without opening a window. With `desk` off in ah's config, it prints that URL, and a desk that follows this machine opens a window for the diff, or if none does, $BROWSER gets the URL.",
   )
   .option("-r, --rev <revset>", "Revision or revset to diff")
   .option("-f, --from <rev>", "Start revision for a range diff")

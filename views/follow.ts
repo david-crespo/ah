@@ -71,6 +71,11 @@ export class ShownStreams {
     })
   }
 
+  /** How many desks are following now */
+  get followers(): number {
+    return this.#streams.size
+  }
+
   send(shown: Shown) {
     this.#write(`data: ${JSON.stringify(shown)}\n\n`)
   }

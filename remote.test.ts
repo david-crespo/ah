@@ -182,12 +182,22 @@ test("with no desk, a desk following on the tailnet hears of each page the CLI s
   const events = () =>
     [...stream.matchAll(/^data: (.*)$/gm)].map(([, data]) => JSON.parse(data))
 
+  // A desk is following, so $BROWSER isn't given the pages
+  const BROWSER = join(server.root, "browser")
+  writeFileSync(BROWSER, `#!/bin/sh\necho "$@" >> ${server.root}/opened\n`, { mode: 0o755 })
   writeFileSync(join(server.root, "doc.md"), "# Doc")
-  const doc = new URL((await server.cli(["tool", "doc", "doc.md"])).stdout.trim())
+  const doc = new URL(
+    (await server.cli(["tool", "doc", "doc.md"], { BROWSER })).stdout.trim(),
+  )
   writeFileSync(join(server.root, "index.html"), "<p>page</p>")
-  const page = new URL((await server.cli(["tool", "page", "index.html"])).stdout.trim())
+  const page = new URL(
+    (await server.cli(["tool", "page", "index.html"], { BROWSER })).stdout.trim(),
+  )
   execFileSync("jj", ["git", "init"], { cwd: server.root, stdio: "pipe" })
-  const diff = new URL((await server.cli(["tool", "diff", "-r", "@"])).stdout.trim())
+  const diff = new URL(
+    (await server.cli(["tool", "diff", "-r", "@"], { BROWSER })).stdout.trim(),
+  )
+  expect(existsSync(join(server.root, "opened"))).toBe(false)
   // The page's own URL, as the CLI printed it, with no host in the event
   const at = (url: URL) => url.pathname + url.search
   const expected = [
@@ -205,6 +215,19 @@ test("with no desk, a desk following on the tailnet hears of each page the CLI s
   const [other] = (await once(shown("other"), "response")) as [IncomingMessage]
   other.resume()
   expect(other.statusCode).toBe(403)
+
+  // Once the desk hangs up, none follows, so $BROWSER gets the next page
+  res.destroy()
+  const followers = async () => {
+    const posted = await fetch(`${server.origin}/shown`, {
+      method: "POST",
+      body: JSON.stringify(expected[0]),
+    })
+    return ((await posted.json()) as { followers: number }).followers
+  }
+  for (let i = 0; i < 50 && (await followers()); i++) await delay(20)
+  const again = await server.cli(["tool", "doc", "doc.md"], { BROWSER })
+  expect(readFileSync(join(server.root, "opened"), "utf8")).toBe(again.stdout)
   expect(server.launched()).toBe("")
 })
 
@@ -212,6 +235,35 @@ test("a desk's server has no /shown, as its CLI shows its pages itself", async (
   const server = await startRemoteServer({ config: { desk: true } })
   onTestFinished(server.stop)
   expect((await fetch(`${server.origin}/shown`)).status).toBe(404)
+})
+
+test("with no desk and none following, $BROWSER gets each URL the CLI prints, unless --remote", async () => {
+  const server = await startRemoteServer({ config: { desk: false } })
+  onTestFinished(server.stop)
+  const opened = join(server.root, "opened")
+  const BROWSER = join(server.root, "browser")
+  writeFileSync(BROWSER, `#!/bin/sh\necho "$@" >> ${opened}\n`, { mode: 0o755 })
+  writeFileSync(join(server.root, "doc.md"), "# Doc")
+  const doc = await server.cli(["tool", "doc", "doc.md"], { BROWSER })
+  expect(doc.stdout).toMatch(/^https:.*\/view\/doc\//)
+  const url = await server.cli(["tool", "page", "https://example.com/"], { BROWSER })
+  execFileSync("jj", ["git", "init"], { cwd: server.root, stdio: "pipe" })
+  const diff = await server.cli(["tool", "diff", "-r", "@"], { BROWSER })
+  expect(diff.stdout).toMatch(/^https:.*\/view\/skepsis\//)
+  expect(readFileSync(opened, "utf8")).toBe(doc.stdout + url.stdout + diff.stdout)
+  // --remote asks for the URL alone
+  await server.cli(["tool", "doc", "doc.md", "--remote"], { BROWSER })
+  await server.cli(["tool", "diff", "-r", "@", "--remote"], { BROWSER })
+  expect(readFileSync(opened, "utf8")).toBe(doc.stdout + url.stdout + diff.stdout)
+  // One that fails is reported, and the URL is still printed
+  writeFileSync(BROWSER, "#!/bin/sh\necho no app >&2; exit 1\n", { mode: 0o755 })
+  const failed = await server.cli(["tool", "doc", "doc.md"], { BROWSER })
+  expect(failed.stdout).toBe(doc.stdout)
+  expect(failed.stderr).toContain("didn't open the page: no app")
+  writeFileSync(BROWSER, "#!/bin/sh\nexit 3\n", { mode: 0o755 })
+  const silent = await server.cli(["tool", "doc", "doc.md"], { BROWSER })
+  expect(silent.stderr).toContain("didn't open the page: it exited with 3")
+  expect(server.launched()).toBe("")
 })
 
 test("a bad config stops the server and the CLI, saying where and why", async () => {

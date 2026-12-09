@@ -13,6 +13,7 @@ import type { Shown } from "../views/follow.ts"
 import { currentAgent, currentAddress } from "../platform/session.ts"
 import { type Status, status } from "../platform/server.ts"
 import { configPath, readConfig } from "../platform/config.ts"
+import { run } from "../platform/proc.ts"
 import { isTaggedNode, tailscaleServeHints } from "../platform/tailscale.ts"
 import { openable, rootFinder } from "../core/workspace.ts"
 import { FILE_KINDS, type FileKind, fileKind } from "../model.ts"
@@ -112,6 +113,25 @@ function whereCommentsGo({ address, addressAlive, via }: FileInfo): string {
   }
 }
 
+/** Give `url` to $BROWSER, if there is one: how a machine with no desk opens
+ * a page when no desk follows it. A Rex terminal sets it to rex-open, which
+ * opens the URL on the device whose Rex app has the pane. The URL is printed
+ * either way, so a failure is only reported. */
+export async function browse(url: string) {
+  const browser = process.env.BROWSER
+  if (!browser) return
+  try {
+    const { success, code, stderr } = await run(browser, [url], { timeout: 10_000 })
+    // No code when it was killed, as at the timeout
+    const why =
+      stderr.trim() ||
+      (code === null ? "it didn't finish in 10 seconds" : `it exited with ${code}`)
+    if (!success) console.error(`ah: ${browser} didn't open the page: ${why}`)
+  } catch (e) {
+    console.error(`ah: can't run ${browser}: ${(e as Error).message}`)
+  }
+}
+
 /** Print `url`, from the server at `port`, at the server's Tailscale Serve
  * HTTPS name, for reading on another device, and return it. First print
  * `tailscale serve` commands on stderr for any unmapped port (`port` or
@@ -141,19 +161,18 @@ export async function printTailnetUrl(url: URL, port: number): Promise<URL> {
 
 /** On a machine with no desk, show `remote`, a page of `view` at its
  * Tailscale URL, from the server at `port`: tell the server, so desks that
- * follow this machine open a window for it (views/follow.ts). */
+ * follow this machine open a window for it (views/follow.ts), or if none
+ * does, give it to $BROWSER. */
 export async function showElsewhere(
   remote: URL,
   port: number,
   view: { kind: ViewKind; name: string },
 ) {
   const shown: Shown = { path: remote.pathname + remote.search, ...view }
-  const res = await fetch(serverUrl(port, "shown"), {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(shown),
+  const { followers } = await callServer<{ followers: number }>(serverUrl(port, "shown"), {
+    body: shown,
   })
-  if (!res.ok) die(`ah: ${(await res.text()).trim()}`)
+  if (!followers) await browse(remote.href)
 }
 
 /** Show `path`'s page at `url`, from the server at `port`, as `showPage`

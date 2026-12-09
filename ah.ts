@@ -398,7 +398,8 @@ async function serve(port: number) {
       const page = parseShown(await req.json().catch(() => null))
       if (!page) return new Response("invalid shown page\n", { status: 400 })
       shown.send(page)
-      return new Response(null, { status: 204 })
+      // With none, the CLI gives the page to $BROWSER instead
+      return Response.json({ followers: shown.followers })
     }
     if (pathname === "/status") {
       const identity = searchParams.has("remote")
